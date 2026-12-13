@@ -2,6 +2,8 @@ build/
 *.user
 m1_runway/flight
 m1_runway/controller
+m2_gates/groundcrew
+m2_gates/ops_manager
 m3_weather/wxgen
 m3_weather/weather_mgr
 m3_weather/wxgen
