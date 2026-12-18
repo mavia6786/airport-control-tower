@@ -36,9 +36,9 @@ public:
     explicit RunwayCanvas(QWidget *parent = nullptr) : QWidget(parent), sweepAngle(0) {
         setMinimumHeight(180);
         planes = {
-            {"FL101", "WAITING", 0.05f, 0.25f, QColor(255, 215, 0)},
-            {"FL202", "WAITING", 0.05f, 0.50f, QColor(0, 229, 255)},
-            {"FL303", "WAITING", 0.05f, 0.75f, QColor(255, 105, 180)}
+            {"FL303", "WAITING", 0.05f, 0.25f, QColor(255, 105, 180)},
+            {"FL101", "WAITING", 0.05f, 0.50f, QColor(255, 215, 0)},
+            {"FL202", "WAITING", 0.05f, 0.75f, QColor(0, 229, 255)}
         };
 
         auto *animTimer = new QTimer(this);
@@ -49,7 +49,10 @@ public:
                 if (p.state == "APPROACH")       targetX = 0.30f;
                 else if (p.state == "ON_RUNWAY") targetX = 0.60f;
                 else if (p.state == "CLEARED")   targetX = 0.92f;
-                p.x += (targetX - p.x) * 0.08f;
+                float speed = 0.04f; // FL202 Normal
+                if (p.id == "FL303")      speed = 0.18f; // Emergency (fastest)
+                else if (p.id == "FL101") speed = 0.09f; // High (medium)
+                p.x += (targetX - p.x) * speed;
             }
             update();
         });
@@ -198,9 +201,9 @@ public:
         flightTable->setSelectionBehavior(QAbstractItemView::SelectRows);
         flightTable->setMaximumHeight(130);
 
-        addFlightRow(0, "FL101", "ARRIVAL", "2 (High)", "WAITING");
-        addFlightRow(1, "FL202", "DEPARTURE", "3 (Normal)", "WAITING");
-        addFlightRow(2, "FL303", "ARRIVAL", "1 (Emergency)", "WAITING");
+        addFlightRow(0, "FL303", "ARRIVAL", "1 (Emergency)", "WAITING");
+        addFlightRow(1, "FL101", "ARRIVAL", "2 (High)", "WAITING");
+        addFlightRow(2, "FL202", "DEPARTURE", "3 (Normal)", "WAITING");
         mainLayout->addWidget(flightTable);
 
         auto *btnLayout = new QHBoxLayout();
@@ -301,7 +304,7 @@ private:
     }
 
     void resetTable() {
-        const QString ids[3] = {"FL101", "FL202", "FL303"};
+        const QString ids[3] = {"FL303", "FL101", "FL202"};
         for (int i = 0; i < 3; i++) updateFlightState(ids[i], "WAITING");
     }
 
