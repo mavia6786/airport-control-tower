@@ -15,8 +15,8 @@
 #define MAX_RUNWAYS 1
 #define FIFO_LANDED "/tmp/atc_landed"
 
-static const char *ids[NFLIGHTS]   = {"FL101", "FL202", "FL303"};
-static const char *types[NFLIGHTS] = {"ARRIVAL", "DEPARTURE", "ARRIVAL"};
+static const char *ids[NFLIGHTS]   = {"FL303", "FL101", "FL202"};
+static const char *types[NFLIGHTS] = {"ARRIVAL", "ARRIVAL", "DEPARTURE"};
 static pid_t pids[NFLIGHTS];
 static volatile sig_atomic_t done[NFLIGHTS];
 static volatile sig_atomic_t reaped = 0;
