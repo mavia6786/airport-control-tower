@@ -89,3 +89,14 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+
+// int setpriority(int pid, int level)
+int
+sys_setpriority(void)
+{
+  int pid, level;
+
+  if(argint(0, &pid) < 0 || argint(1, &level) < 0)
+    return -1;
+  return setpriority(pid, level);
+}
