@@ -13,6 +13,8 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 
+#include "arrival_queue.h"
+
 #define MAX_FLIGHTS 100
 #define MAX_RUNWAY_SLOTS 3
 
@@ -199,45 +201,51 @@ static void refill_tokens(void)
     pthread_mutex_unlock(&queue_mutex);
 }
 
-/* Select next flight using SJF or Priority + Aging */
+/* Select flight using the separate Arrival Queue module */
 static int select_flight(int use_priority)
 {
-    int best = -1;
-    int best_value = 999999;
+    ArrivalQueue arrival_queue;
+    int original_indices[MAX_FLIGHTS];
+
+    init_queue(&arrival_queue);
 
     for (int i = 0; i < flight_count; i++) {
 
-        if (flights[i].state != WAITING ||
-            flights[i].arrival_time > current_time)
+        if (flights[i].state != WAITING)
             continue;
 
-        int value;
+        QueueFlight qf = {0};
 
-        if (flights[i].emergency) {
-            value = -1000;
-        }
-        else if (use_priority) {
-            int waiting =
-                current_time - flights[i].arrival_time;
+        snprintf(qf.flight_id, sizeof(qf.flight_id),
+                 "%s", flights[i].id);
 
-            value = flights[i].priority - (waiting / 10);
-        }
-        else {
-            value = flights[i].service_time;
-        }
+        qf.arrival_time = flights[i].arrival_time;
+        qf.service_time = flights[i].service_time;
+        qf.priority = flights[i].priority;
+        qf.emergency = flights[i].emergency;
 
-        if (best == -1 ||
-            value < best_value ||
-            (value == best_value &&
-             flights[i].arrival_time <
-             flights[best].arrival_time)) {
-
-            best = i;
-            best_value = value;
+        if (add_flight(&arrival_queue, qf)) {
+            original_indices[arrival_queue.count - 1] = i;
         }
     }
 
-    return best;
+    SchedulingPolicy policy =
+        use_priority ? PRIORITY_AGING : SJF;
+
+    int queue_index = select_next_flight(
+        &arrival_queue,
+        current_time,
+        policy
+    );
+
+    if (queue_index == -1)
+        return -1;
+
+    int selected_flight = original_indices[queue_index];
+
+    remove_flight(&arrival_queue, queue_index);
+
+    return selected_flight;
 }
 
 /* Send flight information to M1 */
