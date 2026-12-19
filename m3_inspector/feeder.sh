@@ -5,4 +5,5 @@ for i in $(seq 1 $N); do
   for j in $(seq 1 50); do echo "$F leg$i radar record $j"; done > $p
   h=$(sha256sum $p | cut -d' ' -f1)
   echo "$F $i $N $p $h" > /tmp/atc_legdone
+  sleep ${3:-0}
 done

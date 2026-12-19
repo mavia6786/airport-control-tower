@@ -138,7 +138,7 @@ static void *worker(void *arg) {
             snprintf(f->want[j.leg], sizeof f->want[j.leg], "%s", j.want);
             f->ok[j.leg] = good;
         }
-        printf("[inspector] %s leg %d/%d %s\n", j.flight, j.leg, j.nlegs, good ? "OK" : "BAD");
+        printf("[inspector] %s leg %d/%d %s %s\n", j.flight, j.leg, j.nlegs, good ? "OK" : "BAD", j.path);
         fflush(stdout);
         pthread_mutex_unlock(&tab_lock);
         if (good) sem_post(&verified);
