@@ -34,6 +34,9 @@ struct context {
 
 enum procstate { UNUSED, EMBRYO, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
 
+#define MAXPRIO      10   // highest scheduling level
+#define DEFAULTPRIO   5   // level a new process starts with
+
 // Per-process state
 struct proc {
   uint sz;                     // Size of process memory (bytes)
@@ -49,6 +52,7 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+  int priority;                // Scheduling level 0..MAXPRIO, higher runs first (setpriority)
 };
 
 // Process memory is laid out contiguously, low addresses first:
