@@ -88,6 +88,7 @@ allocproc(void)
 found:
   p->state = EMBRYO;
   p->pid = nextpid++;
+  p->priority = DEFAULTPRIO;
 
   release(&ptable.lock);
 
@@ -198,6 +199,7 @@ fork(void)
   }
   np->sz = curproc->sz;
   np->parent = curproc;
+  np->priority = curproc->priority;
   *np->tf = *curproc->tf;
 
   // Clear %eax so that fork returns 0 in the child.
@@ -324,31 +326,45 @@ scheduler(void)
 {
   struct proc *p;
   struct cpu *c = mycpu();
+  int i, level, next = 0;       // next: where the round robin scan continues
   c->proc = 0;
   
   for(;;){
     // Enable interrupts on this processor.
     sti();
 
-    // Loop over process table looking for process to run.
     acquire(&ptable.lock);
-    for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
-      if(p->state != RUNNABLE)
-        continue;
 
-      // Switch to chosen process.  It is the process's job
-      // to release ptable.lock and then reacquire it
-      // before jumping back to us.
-      c->proc = p;
-      switchuvm(p);
-      p->state = RUNNING;
+    // Highest level among the RUNNABLE processes.
+    level = -1;
+    for(p = ptable.proc; p < &ptable.proc[NPROC]; p++)
+      if(p->state == RUNNABLE && p->priority > level)
+        level = p->priority;
 
-      swtch(&(c->scheduler), p->context);
-      switchkvm();
+    if(level >= 0){
+      // Processes at that level share the CPU round robin: scan the table
+      // circularly, starting after the process that ran last.
+      for(i = 0; i < NPROC; i++){
+        p = &ptable.proc[(next + i) % NPROC];
+        if(p->state != RUNNABLE || p->priority != level)
+          continue;
+        next = (p - ptable.proc) + 1;
 
-      // Process is done running for now.
-      // It should have changed its p->state before coming back.
-      c->proc = 0;
+        // Switch to chosen process.  It is the process's job
+        // to release ptable.lock and then reacquire it
+        // before jumping back to us.
+        c->proc = p;
+        switchuvm(p);
+        p->state = RUNNING;
+
+        swtch(&(c->scheduler), p->context);
+        switchkvm();
+
+        // Process is done running for now.
+        // It should have changed its p->state before coming back.
+        c->proc = 0;
+        break;
+      }
     }
     release(&ptable.lock);
 
@@ -531,4 +547,27 @@ procdump(void)
     }
     cprintf("\n");
   }
+}
+
+// Set the scheduling level of process pid (0 = the calling process).
+// Returns 0 on success, -1 if there is no such process or the level is out of range.
+int
+setpriority(int pid, int level)
+{
+  struct proc *p;
+
+  if(level < 0 || level > MAXPRIO)
+    return -1;
+  if(pid == 0)
+    pid = myproc()->pid;
+  acquire(&ptable.lock);
+  for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
+    if(p->pid == pid && p->state != UNUSED && p->state != ZOMBIE){
+      p->priority = level;
+      release(&ptable.lock);
+      return 0;
+    }
+  }
+  release(&ptable.lock);
+  return -1;
 }
