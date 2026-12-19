@@ -51,6 +51,7 @@ static int flight_count = 0;
 static int active_flights = 0;
 static int current_time = 0;
 static int radio_tokens = 0;
+static int gui_mode = 0;
 
 static volatile sig_atomic_t stop = 0;
 static volatile sig_atomic_t timer_tick = 0;
@@ -62,6 +63,25 @@ static sem_t runway_sem;
 
 static int fifo_flights_fd = -1;
 static int fifo_cleared_fd = -1;
+
+/* GUI event output */
+static void gui_active_event(void)
+{
+    if (gui_mode)
+        printf("GUI:ACTIVE %d\n", active_flights);
+}
+
+static void gui_started_event(const char *id)
+{
+    if (gui_mode)
+        printf("GUI:STARTED %s\n", id);
+}
+
+static void gui_completed_event(const char *id)
+{
+    if (gui_mode)
+        printf("GUI:COMPLETED %s\n", id);
+}
 
 /* Timer signal */
 static void timer_handler(int sig)
@@ -201,7 +221,7 @@ static void refill_tokens(void)
     pthread_mutex_unlock(&queue_mutex);
 }
 
-/* Select flight using the separate Arrival Queue module */
+/* Select flight using Arrival Queue */
 static int select_flight(int use_priority)
 {
     ArrivalQueue arrival_queue;
@@ -249,7 +269,7 @@ static int select_flight(int use_priority)
 }
 
 /* Send flight information to M1 */
-static void send_flight(int index)
+static int send_flight(int index)
 {
     char message[128];
 
@@ -259,37 +279,79 @@ static void send_flight(int index)
         flights[index].service_time,
         TOKENS_PER_FLIGHT);
 
-    if (write(fifo_flights_fd,
-              message, strlen(message)) < 0) {
+    ssize_t result = write(
+        fifo_flights_fd,
+        message,
+        strlen(message)
+    );
+
+    if (result < 0) {
         perror("FIFO flight write");
+
+        pthread_mutex_lock(&queue_mutex);
+
+        if (flights[index].state == ACTIVE) {
+            flights[index].state = WAITING;
+            active_flights--;
+
+            radio_tokens += TOKENS_PER_FLIGHT;
+
+            if (radio_tokens > TOKEN_CAPACITY)
+                radio_tokens = TOKEN_CAPACITY;
+
+            sem_post(&runway_sem);
+            gui_active_event();
+        }
+
+        pthread_mutex_unlock(&queue_mutex);
+
+        return 0;
     }
-    else {
-        printf("[M2] Flight %s sent to M1.\n",
-               flights[index].id);
-    }
+
+    printf("[M2] Flight %s sent to M1.\n",
+           flights[index].id);
+
+    gui_started_event(flights[index].id);
+
+    return 1;
 }
 
-/* Process clearance messages from M3 */
+/* Process clearance messages from M1 */
 static void read_clearance(void)
 {
+    static char pending[1024];
+    static size_t pending_length = 0;
+
     char buffer[512];
 
-    ssize_t n = read(fifo_cleared_fd,
-                     buffer, sizeof(buffer) - 1);
+    ssize_t n = read(
+        fifo_cleared_fd,
+        buffer,
+        sizeof(buffer) - 1
+    );
 
     if (n <= 0)
         return;
 
-    buffer[n] = '\0';
+    if (pending_length + (size_t)n >= sizeof(pending)) {
+        pending_length = 0;
+    }
 
-    char *line = strtok(buffer, "\n");
+    memcpy(pending + pending_length, buffer, (size_t)n);
+    pending_length += (size_t)n;
+    pending[pending_length] = '\0';
 
-    while (line != NULL) {
+    char *line_start = pending;
+    char *newline;
+
+    while ((newline = strchr(line_start, '\n')) != NULL) {
+
+        *newline = '\0';
 
         char flight_id[20];
         char status[20];
 
-        if (sscanf(line, "%19s %19s",
+        if (sscanf(line_start, "%19s %19s",
                    flight_id, status) == 2) {
 
             pthread_mutex_lock(&queue_mutex);
@@ -310,6 +372,9 @@ static void read_clearance(void)
 
                         printf("[M2] %s: %s. Runway slot released.\n",
                                flight_id, status);
+
+                        gui_completed_event(flight_id);
+                        gui_active_event();
                     }
 
                     break;
@@ -319,8 +384,14 @@ static void read_clearance(void)
             pthread_mutex_unlock(&queue_mutex);
         }
 
-        line = strtok(NULL, "\n");
+        line_start = newline + 1;
     }
+
+    size_t remaining = strlen(line_start);
+
+    memmove(pending, line_start, remaining);
+    pending_length = remaining;
+    pending[pending_length] = '\0';
 }
 
 /* Find flight by ID */
@@ -344,9 +415,11 @@ static void hold_flight(const char *id)
     if (i >= 0 && flights[i].state == ACTIVE) {
         flights[i].state = HELD;
         active_flights--;
+
         sem_post(&runway_sem);
 
         printf("[M2] Flight %s placed on HOLD.\n", id);
+        gui_active_event();
     }
     else {
         printf("[M2] Flight cannot be held.\n");
@@ -390,12 +463,15 @@ static void divert_flight(const char *id)
         if (flights[i].state == ACTIVE) {
             active_flights--;
             sem_post(&runway_sem);
+            gui_active_event();
         }
 
         flights[i].state = DIVERTED;
         flights[i].completed = 1;
 
         printf("[M2] Flight %s DIVERTED.\n", id);
+
+        gui_completed_event(id);
     }
     else {
         printf("[M2] Flight cannot be diverted.\n");
@@ -445,66 +521,109 @@ static void *timer_thread(void *arg)
     return NULL;
 }
 
+/* Count unfinished flights */
+static int count_unfinished(void)
+{
+    int unfinished = 0;
+
+    pthread_mutex_lock(&queue_mutex);
+
+    for (int i = 0; i < flight_count; i++) {
+        if (flights[i].state == WAITING ||
+            flights[i].state == ACTIVE ||
+            flights[i].state == HELD) {
+            unfinished++;
+        }
+    }
+
+    pthread_mutex_unlock(&queue_mutex);
+
+    return unfinished;
+}
+
+/* Dispatch available flights */
+static void dispatch_available(int use_priority)
+{
+    while (!stop && active_flights < MAX_RUNWAY_SLOTS) {
+
+        pthread_mutex_lock(&queue_mutex);
+
+        int selected = select_flight(use_priority);
+
+        if (selected == -1 ||
+            radio_tokens < TOKENS_PER_FLIGHT) {
+
+            pthread_mutex_unlock(&queue_mutex);
+            break;
+        }
+
+        if (sem_trywait(&runway_sem) == -1) {
+            pthread_mutex_unlock(&queue_mutex);
+            break;
+        }
+
+        radio_tokens -= TOKENS_PER_FLIGHT;
+
+        flights[selected].state = ACTIVE;
+        flights[selected].admitted = 1;
+        active_flights++;
+
+        gui_active_event();
+
+        pthread_mutex_unlock(&queue_mutex);
+
+        send_flight(selected);
+    }
+}
+
 /* Queue manager */
 static void run_queue_manager(int use_priority)
 {
     char command[128];
 
+    /* GUI mode: no console input */
+    if (gui_mode) {
+
+        int time_counter = 0;
+
+        while (!stop) {
+
+            read_clearance();
+
+            dispatch_available(use_priority);
+
+            if (count_unfinished() == 0)
+                break;
+
+            usleep(100000);
+
+            time_counter++;
+
+            if (time_counter >= 10) {
+                current_time++;
+                time_counter = 0;
+            }
+        }
+
+        return;
+    }
+
+    /* Original console mode */
     while (!stop) {
 
         read_clearance();
 
-        while (active_flights < MAX_RUNWAY_SLOTS) {
-
-            pthread_mutex_lock(&queue_mutex);
-
-            int selected = select_flight(use_priority);
-
-            if (selected == -1 ||
-                radio_tokens < TOKENS_PER_FLIGHT) {
-
-                pthread_mutex_unlock(&queue_mutex);
-                break;
-            }
-
-            if (sem_trywait(&runway_sem) == -1) {
-                pthread_mutex_unlock(&queue_mutex);
-                break;
-            }
-
-            radio_tokens -= TOKENS_PER_FLIGHT;
-
-            flights[selected].state = ACTIVE;
-            flights[selected].admitted = 1;
-            active_flights++;
-
-            pthread_mutex_unlock(&queue_mutex);
-
-            send_flight(selected);
-        }
+        dispatch_available(use_priority);
 
         printf("\n[M2] Command (HOLD/RESUME/DIVERT ID, or ENTER): ");
+        fflush(stdout);
 
         if (fgets(command, sizeof(command), stdin) != NULL) {
             if (strcmp(command, "\n") != 0)
                 process_command(command);
         }
 
-        int unfinished = 0;
-
-        pthread_mutex_lock(&queue_mutex);
-
-        for (int i = 0; i < flight_count; i++) {
-            if (flights[i].state == WAITING ||
-                flights[i].state == ACTIVE ||
-                flights[i].state == HELD) {
-                unfinished++;
-            }
-        }
-
-        pthread_mutex_unlock(&queue_mutex);
-
-        if (unfinished == 0)
+        if (count_unfinished() == 0)
             break;
 
         current_time++;
@@ -514,9 +633,17 @@ static void run_queue_manager(int use_priority)
 /* Main */
 int main(int argc, char *argv[])
 {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);
+
     if (argc > 1 &&
         strcmp(argv[1], "--parser") == 0) {
         parser_process();
+    }
+
+    if (argc > 1 &&
+        strcmp(argv[1], "--gui") == 0) {
+        gui_mode = 1;
     }
 
     printf("====================================\n");
@@ -529,7 +656,10 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    sem_init(&runway_sem, 0, MAX_RUNWAY_SLOTS);
+    if (sem_init(&runway_sem, 0, MAX_RUNWAY_SLOTS) == -1) {
+        perror("sem_init");
+        return 1;
+    }
 
     struct sigaction sa = {0};
     sa.sa_handler = timer_handler;
@@ -540,6 +670,7 @@ int main(int argc, char *argv[])
     si.sa_handler = stop_handler;
     sigemptyset(&si.sa_mask);
     sigaction(SIGINT, &si, NULL);
+    sigaction(SIGTERM, &si, NULL);
 
     struct itimerval timer = {0};
 
@@ -551,21 +682,32 @@ int main(int argc, char *argv[])
     if (mkfifo(FIFO_FLIGHTS, 0666) == -1 &&
         errno != EEXIST) {
         perror("mkfifo flights");
+        sem_destroy(&runway_sem);
         return 1;
     }
 
     if (mkfifo(FIFO_CLEARED, 0666) == -1 &&
         errno != EEXIST) {
         perror("mkfifo cleared");
+        sem_destroy(&runway_sem);
         return 1;
     }
 
     fifo_flights_fd = open(FIFO_FLIGHTS, O_RDWR);
     fifo_cleared_fd = open(
-        FIFO_CLEARED, O_RDWR | O_NONBLOCK);
+        FIFO_CLEARED, O_RDWR | O_NONBLOCK
+    );
 
     if (fifo_flights_fd < 0 || fifo_cleared_fd < 0) {
         perror("FIFO open");
+
+        if (fifo_flights_fd >= 0)
+            close(fifo_flights_fd);
+
+        if (fifo_cleared_fd >= 0)
+            close(fifo_cleared_fd);
+
+        sem_destroy(&runway_sem);
         return 1;
     }
 
@@ -573,25 +715,40 @@ int main(int argc, char *argv[])
 
     pthread_t timer_tid;
 
-    pthread_create(&timer_tid, NULL, timer_thread, NULL);
-
-    printf("\nSelect scheduling algorithm:\n");
-    printf("1. Shortest Job First\n");
-    printf("2. Priority + Aging\n");
-    printf("Choice: ");
+    if (pthread_create(&timer_tid, NULL,
+                       timer_thread, NULL) != 0) {
+        perror("pthread_create");
+        close(fifo_flights_fd);
+        close(fifo_cleared_fd);
+        sem_destroy(&runway_sem);
+        return 1;
+    }
 
     int choice = 1;
 
-    if (scanf("%d", &choice) != 1 ||
-        (choice != 1 && choice != 2)) {
-        choice = 1;
-    }
+    if (!gui_mode) {
+        printf("\nSelect scheduling algorithm:\n");
+        printf("1. Shortest Job First\n");
+        printf("2. Priority + Aging\n");
+        printf("Choice: ");
 
-    getchar();
+        if (scanf("%d", &choice) != 1 ||
+            (choice != 1 && choice != 2)) {
+            choice = 1;
+        }
+
+        getchar();
+    }
+    else {
+        printf("[M2] GUI mode: SJF scheduling selected.\n");
+    }
 
     run_queue_manager(choice == 2);
 
     stop = 1;
+
+    struct itimerval stop_timer = {0};
+    setitimer(ITIMER_REAL, &stop_timer, NULL);
 
     pthread_join(timer_tid, NULL);
 
