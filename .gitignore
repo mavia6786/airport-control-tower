@@ -1,12 +1,42 @@
+# build output (project instructions)
 build/
+*.o
+*.d
+*.img
+*.sym
+*.asm
+fs.img
+xv6.img
+*.pro.user
 *.user
-m1_runway/flight
-m1_runway/controller
+moc_*
+ui_*
+*.log
+
+# Module 1 programs and run-time files
+module1-242809/radar_engine
+module1-242809/legtrack
+module1-242809/sched_sim
+module1-242809/pg_exp
+module1-242809/tests/m3_stub_inspector
+module1-242809/radar_feed/
+module1-242809/records/
+
+# xv6 build output
+xv6/_*
+xv6/kernel
+xv6/bootblock
+xv6/entryother
+xv6/initcode
+xv6/initcode.out
+xv6/mkfs
+xv6/vectors.S
+xv6/kernelmemfs
+xv6/.gdbinit
+
+# the other modules' programs (as before)
 m2_gates/groundcrew
 m2_gates/ops_manager
 m3_weather/wxgen
 m3_weather/weather_mgr
-m3_weather/wxgen
-m3_weather/weather_mgr
-m3_weather/slot_exp
 m3_weather/slot_exp
