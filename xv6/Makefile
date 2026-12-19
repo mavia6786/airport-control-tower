@@ -175,6 +175,7 @@ UPROGS=\
 	_ln\
 	_ls\
 	_mkdir\
+	_prio_test\
 	_rm\
 	_sh\
 	_stressfs\
