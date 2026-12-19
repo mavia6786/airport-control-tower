@@ -96,6 +96,78 @@ static void pop_job(struct job *j) {
     sem_post(&space);
 }
 /* caller must hold tab_lock */
+/* ---- merge buffer pool: fixed frames, mutex, FIFO / LRU replacement ---- */
+#include <stdlib.h>
+#include <string.h>
+#define POOL_PG  4096
+#define POOL_MAX 16
+struct frame { int valid, leg, blk, len; char flight[32]; long stamp; char data[POOL_PG]; };
+static struct frame pool[POOL_MAX];
+static int pool_n = 4, pool_lru = 1;
+static long pool_tick = 0, pool_faults = 0, pool_hits = 0;
+static pthread_mutex_t pool_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* copy block blk of leg into buf via the pool; returns bytes, 0 at EOF */
+static int pool_read(FILE *src, const char *flight, int leg, int blk, char *buf) {
+    pthread_mutex_lock(&pool_lock);
+    pool_tick++;
+    for (int i = 0; i < pool_n; i++) {
+        struct frame *fr = &pool[i];
+        if (fr->valid && fr->leg == leg && fr->blk == blk && !strcmp(fr->flight, flight)) {
+            pool_hits++;
+            if (pool_lru) fr->stamp = pool_tick;
+            int len = fr->len;
+            memcpy(buf, fr->data, len);
+            pthread_mutex_unlock(&pool_lock);
+            return len;
+        }
+    }
+    pool_faults++;
+    int v = -1;
+    for (int i = 0; i < pool_n; i++) if (!pool[i].valid) { v = i; break; }
+    if (v < 0) { v = 0; for (int i = 1; i < pool_n; i++) if (pool[i].stamp < pool[v].stamp) v = i; }
+    struct frame *fr = &pool[v];
+    fseek(src, (long)blk * POOL_PG, SEEK_SET);
+    int len = (int)fread(fr->data, 1, POOL_PG, src);
+    if (len <= 0) { pool_faults--; fr->valid = 0; pthread_mutex_unlock(&pool_lock); return 0; }
+    fr->valid = 1; fr->leg = leg; fr->blk = blk; fr->len = len; fr->stamp = pool_tick;
+    snprintf(fr->flight, sizeof fr->flight, "%s", flight);
+    memcpy(buf, fr->data, len);
+    pthread_mutex_unlock(&pool_lock);
+    return len;
+}
+
+static void pool_report(void) {
+    pthread_mutex_lock(&pool_lock);
+    printf("[inspector] pool %s %d frames: faults %ld hits %ld\n",
+           pool_lru ? "LRU" : "FIFO", pool_n, pool_faults, pool_hits);
+    pthread_mutex_unlock(&pool_lock);
+}
+
+/* Divert: drop a flight's temp legs and partial record, reject it */
+static void divert_flight(const char *name) {
+    char rec[300], msg[64];
+    int found = 0;
+    pthread_mutex_lock(&tab_lock);
+    for (int i = 0; i < MAXF; i++) {
+        struct fl *f = &flights[i];
+        if (!f->used || strcmp(f->name, name)) continue;
+        for (int l = 1; l <= f->nlegs; l++)
+            if (f->path[l][0]) unlink(f->path[l]);
+        f->used = 0;
+        found = 1;
+        break;
+    }
+    pthread_mutex_unlock(&tab_lock);
+    snprintf(rec, sizeof rec, "/tmp/atc_%s_record.log", name);
+    unlink(rec);
+    printf("[inspector] %s DIVERTED: %s, temp legs and partial record deleted\n",
+           name, found ? "removed from table" : "not in table");
+    fflush(stdout);
+    snprintf(msg, sizeof msg, "%s REJECTED\n", name);
+    send_fifo(FIFO_CLEARED, msg);
+}
+
 static void merge_flight(struct fl *f) {
     char outp[300];
     snprintf(outp, sizeof outp, "/tmp/atc_%s_record.log", f->name);
@@ -104,9 +176,9 @@ static void merge_flight(struct fl *f) {
     for (int i = 1; i <= f->nlegs; i++) {
         FILE *src = fopen(f->path[i], "r");
         if (!src) continue;
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof buf, src)) > 0) fwrite(buf, 1, n, out);
+        char buf[POOL_PG];
+        int n;
+        for (int blk = 0; (n = pool_read(src, f->name, i, blk, buf)) > 0; blk++) fwrite(buf, 1, n, out);
         fclose(src);
         unlink(f->path[i]);
     }
@@ -114,6 +186,7 @@ static void merge_flight(struct fl *f) {
     char h[65] = "?";
     hash_file(outp, h);
     printf("[inspector] %s merged -> %s\n[inspector] final hash %s\n", f->name, outp, h);
+    pool_report();
     fflush(stdout);
     char msg[64];
     snprintf(msg, sizeof msg, "%s CLEARED\n", f->name);
@@ -152,6 +225,17 @@ static void *worker(void *arg) {
 }
 
 /* detached merger: wakes when a leg is verified, merges finished flights */
+/* final merge runs with SIGINT / SIGUSR1 blocked (sigprocmask) */
+static void merge_flight_safe(struct fl *f) {
+    sigset_t bs, bo;
+    sigemptyset(&bs);
+    sigaddset(&bs, SIGINT);
+    sigaddset(&bs, SIGUSR1);
+    pthread_sigmask(SIG_BLOCK, &bs, &bo);
+    merge_flight(f);
+    pthread_sigmask(SIG_SETMASK, &bo, NULL);
+}
+
 static void *merger(void *arg) {
     (void)arg;
     sigset_t blk, old;
@@ -168,7 +252,7 @@ static void *merger(void *arg) {
             if (!f->used) continue;
             int all = 1;
             for (int k = 1; k <= f->nlegs; k++) if (!f->ok[k]) all = 0;
-            if (all) merge_flight(f);
+            if (all) merge_flight_safe(f);
         }
         pthread_mutex_unlock(&tab_lock);
         pthread_sigmask(SIG_SETMASK, &old, NULL);
@@ -196,7 +280,15 @@ static void do_recheck(void) {
     }
     pthread_mutex_unlock(&tab_lock);
 }
-int main(void) {
+int main(int argc, char **argv) {
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--policy") && i + 1 < argc) pool_lru = strcmp(argv[++i], "fifo") != 0;
+        else if (!strcmp(argv[i], "--frames") && i + 1 < argc) {
+            int v = atoi(argv[++i]);
+            if (v >= 1 && v <= POOL_MAX) pool_n = v;
+        }
+    }
+    printf("[inspector] buffer pool: %d frames, %s\n", pool_n, pool_lru ? "LRU" : "FIFO");
     /* block signals first so the threads inherit the block: only main handles them */
     sigset_t blk, old;
     sigemptyset(&blk);
@@ -238,6 +330,11 @@ int main(void) {
         if (!fgets(line, sizeof line, in)) {
             if (errno == EINTR) { clearerr(in); continue; }
             break;
+        }
+        char dn[32], dk[16];
+        if (sscanf(line, "%31s %15s", dn, dk) == 2 && !strcmp(dk, "DIVERT")) {
+            divert_flight(dn);
+            continue;
         }
         struct job j;
         if (sscanf(line, "%31s %d %d %255s %127s", j.flight, &j.leg, &j.nlegs, j.path, j.want) != 5) {
