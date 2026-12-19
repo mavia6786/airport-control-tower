@@ -1,87 +1,133 @@
+
 #include <stdio.h>
 #include <stdlib.h>
 
+#define MAX_FLIGHTS 100
+
 typedef struct {
     int id;
-    int arrival;
-    int burst;     /* gate turnaround time (min) */
-    int priority;  /* chhota number = zyada priority (1=High, 2=Med, 3=Low) */
-} GateJob;
+    int arrival_time;
+    int service_time;
+    int priority;
+    int emergency;
+} Flight;
 
-static double avg_wait_sjf(GateJob *j, int n) {
-    int done[100] = {0};
-    int completed = 0, time = 0;
+double simulate_sjf(Flight flights[], int n) {
+    int done[MAX_FLIGHTS] = {0};
+    int completed = 0;
+    int current_time = 0;
     double total_wait = 0;
 
     while (completed < n) {
         int best = -1;
+
         for (int i = 0; i < n; i++) {
-            if (!done[i] && j[i].arrival <= time) {
-                if (best == -1 || j[i].burst < j[best].burst ||
-                    (j[i].burst == j[best].burst && j[i].arrival < j[best].arrival)) {
-                    best = i;
-                }
+            if (done[i] || flights[i].arrival_time > current_time)
+                continue;
+
+            if (best == -1 ||
+                flights[i].service_time < flights[best].service_time) {
+                best = i;
             }
         }
-        if (best == -1) { time++; continue; }
-        total_wait += (time - j[best].arrival);
-        time += j[best].burst;
+
+        if (best == -1) {
+            current_time++;
+            continue;
+        }
+
+        total_wait += current_time - flights[best].arrival_time;
+        current_time += flights[best].service_time;
+
         done[best] = 1;
         completed++;
     }
+
     return total_wait / n;
 }
 
-static double avg_wait_prio_aging(GateJob *j, int n) {
-    int done[100] = {0};
-    int completed = 0, time = 0;
+double simulate_priority_aging(Flight flights[], int n) {
+    int done[MAX_FLIGHTS] = {0};
+    int completed = 0;
+    int current_time = 0;
     double total_wait = 0;
 
     while (completed < n) {
         int best = -1;
-        int best_eff = 999999;
+        int best_priority = 999999;
+
         for (int i = 0; i < n; i++) {
-            if (!done[i] && j[i].arrival <= time) {
-                int wait = time - j[i].arrival;
-                /* Aging: har 10 min wait par effective priority 1 level improve hoti hai */
-                int eff_prio = j[i].priority - (wait / 10);
-                if (best == -1 || eff_prio < best_eff ||
-                    (eff_prio == best_eff && j[i].arrival < j[best].arrival)) {
-                    best = i;
-                    best_eff = eff_prio;
-                }
+            if (done[i] || flights[i].arrival_time > current_time)
+                continue;
+
+            int waiting = current_time - flights[i].arrival_time;
+
+            int effective_priority =
+                flights[i].priority - (waiting / 10);
+
+            if (flights[i].emergency)
+                effective_priority -= 1000;
+
+            if (best == -1 ||
+                effective_priority < best_priority) {
+                best = i;
+                best_priority = effective_priority;
             }
         }
-        if (best == -1) { time++; continue; }
-        total_wait += (time - j[best].arrival);
-        time += j[best].burst;
+
+        if (best == -1) {
+            current_time++;
+            continue;
+        }
+
+        total_wait += current_time - flights[best].arrival_time;
+        current_time += flights[best].service_time;
+
         done[best] = 1;
         completed++;
     }
+
     return total_wait / n;
 }
 
 int main(void) {
-    FILE *fp = fopen("m6_gates_results.csv", "w");
-    if (!fp) { perror("fopen"); return 1; }
-    fprintf(fp, "jobs,sjf_wait_min,prio_aging_wait_min\n");
+    FILE *fp = fopen("m6_arrival_results.csv", "w");
+
+    if (!fp) {
+        perror("Cannot create results file");
+        return 1;
+    }
+
+    fprintf(fp,
+        "queued_flights,sjf_wait_seconds,prio_aging_wait_seconds\n");
 
     srand(99);
+
     for (int n = 5; n <= 50; n += 5) {
-        GateJob j[100];
+        Flight flights[MAX_FLIGHTS];
+
         for (int i = 0; i < n; i++) {
-            j[i].id = i + 1;
-            j[i].arrival = i * 2;
-            j[i].burst = 4 + (rand() % 12);
-            j[i].priority = 1 + (rand() % 3);
+            flights[i].id = i + 1;
+            flights[i].arrival_time = i * 2;
+            flights[i].service_time = 4 + rand() % 12;
+            flights[i].priority = 1 + rand() % 3;
+
+            flights[i].emergency = (i % 10 == 0);
         }
-        double sjf = avg_wait_sjf(j, n);
-        double pa  = avg_wait_prio_aging(j, n);
-        fprintf(fp, "%d,%.2f,%.2f\n", n, sjf, pa);
-        printf("Jobs=%2d | SJF=%.2f min | Priority+Aging=%.2f min\n", n, sjf, pa);
+
+        double sjf = simulate_sjf(flights, n);
+        double priority =
+            simulate_priority_aging(flights, n);
+
+        fprintf(fp, "%d,%.2f,%.2f\n", n, sjf, priority);
+
+        printf("Flights: %2d | SJF: %.2f sec | Priority+Aging: %.2f sec\n",
+               n, sjf, priority);
     }
 
     fclose(fp);
-    printf("Saved results to m6_gates_results.csv\n");
+
+    printf("\nM6 arrival scheduling experiment completed.\n");
+
     return 0;
 }
