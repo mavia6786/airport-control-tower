@@ -1,19 +1,20 @@
+
 #ifndef ARRIVAL_QUEUE_H
 #define ARRIVAL_QUEUE_H
 
-#define MAX_FLIGHTS 100
-#define AGING_INTERVAL 10
+#define QUEUE_MAX_FLIGHTS 100
+#define QUEUE_AGING_INTERVAL 10
 
 typedef struct {
-    char flight_id[16];
+    char flight_id[20];
     int arrival_time;
     int service_time;
     int priority;
     int emergency;
-} Flight;
+} QueueFlight;
 
 typedef struct {
-    Flight flights[MAX_FLIGHTS];
+    QueueFlight flights[QUEUE_MAX_FLIGHTS];
     int count;
 } ArrivalQueue;
 
@@ -22,10 +23,9 @@ typedef enum {
     PRIORITY_AGING
 } SchedulingPolicy;
 
-/* Queue operations */
 void init_queue(ArrivalQueue *queue);
 
-int add_flight(ArrivalQueue *queue, Flight flight);
+int add_flight(ArrivalQueue *queue, QueueFlight flight);
 
 int select_next_flight(
     ArrivalQueue *queue,

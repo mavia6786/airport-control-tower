@@ -1,16 +1,13 @@
 
 #include <stdio.h>
-#include <string.h>
 #include "arrival_queue.h"
 
-/* Initialize an empty arrival queue */
 void init_queue(ArrivalQueue *queue) {
     queue->count = 0;
 }
 
-/* Add a flight to the queue */
-int add_flight(ArrivalQueue *queue, Flight flight) {
-    if (queue->count >= MAX_FLIGHTS) {
+int add_flight(ArrivalQueue *queue, QueueFlight flight) {
+    if (queue->count >= QUEUE_MAX_FLIGHTS) {
         printf("Arrival queue is full!\n");
         return 0;
     }
@@ -24,7 +21,6 @@ int add_flight(ArrivalQueue *queue, Flight flight) {
     return 1;
 }
 
-/* Select the next eligible flight */
 int select_next_flight(
     ArrivalQueue *queue,
     int current_time,
@@ -34,38 +30,24 @@ int select_next_flight(
     int best_priority = 999999;
 
     for (int i = 0; i < queue->count; i++) {
+        QueueFlight *f = &queue->flights[i];
 
-        Flight *f = &queue->flights[i];
-
-        /* Flight must have arrived */
         if (f->arrival_time > current_time) {
             continue;
         }
 
         if (policy == SJF) {
-
             if (best == -1 ||
-                f->service_time <
-                queue->flights[best].service_time ||
-                (f->service_time ==
-                 queue->flights[best].service_time &&
-                 f->arrival_time <
-                 queue->flights[best].arrival_time)) {
-
+                f->service_time < queue->flights[best].service_time ||
+                (f->service_time == queue->flights[best].service_time &&
+                 f->arrival_time < queue->flights[best].arrival_time)) {
                 best = i;
             }
-        }
-
-        else if (policy == PRIORITY_AGING) {
-
-            int waiting_time =
-                current_time - f->arrival_time;
-
+        } else if (policy == PRIORITY_AGING) {
+            int waiting_time = current_time - f->arrival_time;
             int effective_priority =
-                f->priority -
-                (waiting_time / AGING_INTERVAL);
+                f->priority - (waiting_time / QUEUE_AGING_INTERVAL);
 
-            /* Emergency flights get highest priority */
             if (f->emergency) {
                 effective_priority = -100000;
             }
@@ -73,9 +55,7 @@ int select_next_flight(
             if (best == -1 ||
                 effective_priority < best_priority ||
                 (effective_priority == best_priority &&
-                 f->arrival_time <
-                 queue->flights[best].arrival_time)) {
-
+                 f->arrival_time < queue->flights[best].arrival_time)) {
                 best = i;
                 best_priority = effective_priority;
             }
@@ -85,7 +65,6 @@ int select_next_flight(
     return best;
 }
 
-/* Remove a flight from the queue */
 int remove_flight(ArrivalQueue *queue, int index) {
     if (index < 0 || index >= queue->count) {
         return 0;
@@ -99,11 +78,9 @@ int remove_flight(ArrivalQueue *queue, int index) {
     }
 
     queue->count--;
-
     return 1;
 }
 
-/* Display all queued flights */
 void display_queue(ArrivalQueue *queue) {
     printf("\n===== AIRPORT ARRIVAL QUEUE =====\n");
 
@@ -115,7 +92,7 @@ void display_queue(ArrivalQueue *queue) {
     printf("Flight\tArrival\tService\tPriority\tEmergency\n");
 
     for (int i = 0; i < queue->count; i++) {
-        Flight *f = &queue->flights[i];
+        QueueFlight *f = &queue->flights[i];
 
         printf("%s\t%d\t%d\t%d\t\t%s\n",
                f->flight_id,
