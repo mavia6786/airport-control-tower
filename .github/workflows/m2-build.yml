@@ -16,14 +16,33 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install GCC
-        run: sudo apt-get update && sudo apt-get install -y gcc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc
+
+      - name: Show repository structure
+        run: |
+          echo "Current directory:"
+          pwd
+          echo "All arrival files:"
+          find . -iname '*arrival*' -type f
+          echo "M2 folder contents:"
+          ls -la m2_gates
 
       - name: Compile M2 manager
-        run: gcc -Wall -Wextra -pthread m2_gates/ops_manager.c -o /tmp/ops_manager
+        run: |
+          gcc -Wall -Wextra -pthread \
+          m2_gates/ops_manager.c \
+          -o /tmp/ops_manager
 
       - name: Compile simulation
-        run: gcc -Wall -Wextra m2_gates/gates_sim.c -o /tmp/gates_sim
-        
+        run: |
+          gcc -Wall -Wextra \
+          m2_gates/gates_sim.c \
+          -o /tmp/gates_sim
 
-            - name: Compile arrival queue
-        run: gcc -Wall -Wextra -c m2_gates/arrival_queue.c -o /tmp/arrival_queue.o
+      - name: Compile arrival queue
+        run: |
+          gcc -Wall -Wextra -c \
+          m2_gates/arrival_queue.c \
+          -o /tmp/arrival_queue.o
