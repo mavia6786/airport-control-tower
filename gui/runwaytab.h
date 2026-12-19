@@ -1,5 +1,4 @@
 #pragma once
-
 #include <QWidget>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -10,335 +9,59 @@
 #include <QProgressBar>
 #include <QTextEdit>
 #include <QProcess>
-#include <QColor>
-#include <QPainter>
-#include <QTimer>
-#include <QPolygonF>
+#include <QFile>
 #include <QCoreApplication>
 #include <QDir>
-#include <QStringList>
+#include <QPainter>
+#include <QTimer>
+#include <QMap>
 #include <QRegularExpression>
 #include <QtMath>
 #include <signal.h>
 
-// Custom Animated Runway & Radar Widget
 class RunwayCanvas : public QWidget {
     Q_OBJECT
 public:
-    struct Plane {
-        QString id;
-        QString state; // WAITING, APPROACH, ON_RUNWAY, CLEARED
-        float x;       // 0.0 -> 1.0
-        float y;       // lane offset
-        QColor color;
-    };
-
-    explicit RunwayCanvas(QWidget *parent = nullptr) : QWidget(parent), sweepAngle(0) {
-        setMinimumHeight(180);
-        planes = {
-            {"FL303", "WAITING", 0.05f, 0.25f, QColor(255, 105, 180)},
-            {"FL101", "WAITING", 0.05f, 0.50f, QColor(255, 215, 0)},
-            {"FL202", "WAITING", 0.05f, 0.75f, QColor(0, 229, 255)}
-        };
-
-        auto *animTimer = new QTimer(this);
-        connect(animTimer, &QTimer::timeout, this, [this]() {
-            sweepAngle = (sweepAngle + 3) % 360;
-            for (auto &p : planes) {
-                float targetX = 0.08f;
-                if (p.state == "APPROACH")       targetX = 0.30f;
-                else if (p.state == "ON_RUNWAY") targetX = 0.60f;
-                else if (p.state == "CLEARED")   targetX = 0.92f;
-                float speed = 0.04f; // FL202 Normal
-                if (p.id == "FL303")      speed = 0.18f; // Emergency (fastest)
-                else if (p.id == "FL101") speed = 0.09f; // High (medium)
-                p.x += (targetX - p.x) * speed;
-            }
-            update();
-        });
-        animTimer->start(40); // ~25 FPS smooth animation
-    }
-
-    void setPlaneState(const QString &id, const QString &state) {
-        for (auto &p : planes) {
-            if (p.id == id) {
-                p.state = state;
-                break;
-            }
-        }
-        update();
-    }
-
-    void resetPlanes() {
-        for (auto &p : planes) {
-            p.state = "WAITING";
-            p.x = 0.05f;
-        }
-        update();
-    }
-
+    explicit RunwayCanvas(QWidget *p=nullptr):QWidget(p),phase(0){setMinimumHeight(190);timer=new QTimer(this);connect(timer,&QTimer::timeout,this,[this]{phase=(phase+3)%360;update();});timer->start(55);}
+    void setState(const QString&id,const QString&s){states[id]=s;update();}
+    void reset(){states.clear();update();}
 protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter g(this);
-        g.setRenderHint(QPainter::Antialiasing);
-
-        int w = width();
-        int h = height();
-
-        // Dark ATC Radar Background
-        g.fillRect(rect(), QColor(12, 22, 34));
-
-        // Subtle Radar Grid
-        g.setPen(QPen(QColor(25, 65, 90), 1, Qt::DotLine));
-        for (int gx = 0; gx < w; gx += 40) g.drawLine(gx, 0, gx, h);
-        for (int gy = 0; gy < h; gy += 40) g.drawLine(0, gy, w, gy);
-
-        // Radar Sweep Circle (right corner)
-        int cx = w / 2, cy = h / 2;
-        int rad = qMin(w, h) / 2 - 8;
-        g.setPen(QPen(QColor(0, 180, 120, 90), 1));
-        g.drawEllipse(QPoint(cx, cy), rad, rad);
-        g.drawEllipse(QPoint(cx, cy), rad / 2, rad / 2);
-
-        double r = qDegreesToRadians(double(sweepAngle));
-        g.setPen(QPen(QColor(0, 255, 140, 140), 2));
-        g.drawLine(cx, cy, cx + int(rad * qCos(r)), cy + int(rad * qSin(r)));
-
-        // Runway Strip
-        int ry = h / 2 - 28;
-        int rh = 56;
-        g.fillRect(int(w * 0.22), ry, int(w * 0.56), rh, QColor(45, 52, 60));
-        g.setPen(QPen(Qt::white, 2));
-        g.drawRect(int(w * 0.22), ry, int(w * 0.56), rh);
-
-        // Dashed Centerline
-        g.setPen(QPen(QColor(240, 240, 240), 2, Qt::DashLine));
-        g.drawLine(int(w * 0.24), h / 2, int(w * 0.76), h / 2);
-
-        // Runway Label
-        g.setPen(QColor(200, 220, 240));
-        g.setFont(QFont("Monospace", 10, QFont::Bold));
-        g.drawText(int(w * 0.23), ry + 16, "RWY 27L");
-        g.drawText(int(w * 0.70), ry + 16, "09R");
-
-        // Edge Lights
-        for (int lx = int(w * 0.23); lx <= int(w * 0.77); lx += 28) {
-            bool on = ((lx / 28) + (sweepAngle / 30)) % 2 == 0;
-            g.setBrush(on ? QColor(0, 255, 120) : QColor(0, 90, 50));
-            g.setPen(Qt::NoPen);
-            g.drawEllipse(QPoint(lx, ry - 5), 3, 3);
-            g.drawEllipse(QPoint(lx, ry + rh + 5), 3, 3);
-        }
-
-        // Draw Airplanes
-        for (const auto &p : planes) {
-            float px = p.x * w;
-            float py = (p.state == "ON_RUNWAY") ? (h / 2.0f) : (p.y * h);
-
-            g.save();
-            g.translate(px, py);
-
-            // Airplane Silhouette
-            g.setBrush(p.color);
-            g.setPen(QPen(Qt::black, 1));
-            QPolygonF shape;
-            shape << QPointF(16, 0)    // nose
-                  << QPointF(2, -4)
-                  << QPointF(-6, -16)  // left wing
-                  << QPointF(-10, -16)
-                  << QPointF(-4, -4)
-                  << QPointF(-14, -4)
-                  << QPointF(-18, -9)  // tail
-                  << QPointF(-20, -9)
-                  << QPointF(-17, 0)
-                  << QPointF(-20, 9)
-                  << QPointF(-18, 9)
-                  << QPointF(-14, 4)
-                  << QPointF(-4, 4)
-                  << QPointF(-10, 16)  // right wing
-                  << QPointF(-6, 16)
-                  << QPointF(2, 4);
-            g.drawPolygon(shape);
-            g.restore();
-
-            // Flight Callsign Tag
-            g.setPen(Qt::white);
-            g.setFont(QFont("Monospace", 8, QFont::Bold));
-            g.drawText(int(px) - 18, int(py) - 20, p.id + " [" + p.state + "]");
-        }
+    void paintEvent(QPaintEvent*)override{
+        QPainter p(this);p.setRenderHint(QPainter::Antialiasing);p.fillRect(rect(),QColor(10,24,36));
+        p.setPen(QPen(QColor(28,70,88),1,Qt::DotLine));for(int x=0;x<width();x+=40)p.drawLine(x,0,x,height());for(int y=0;y<height();y+=40)p.drawLine(0,y,width(),y);
+        int cy=height()/2, left=width()/10, right=width()*9/10, ry=cy-25;
+        p.setBrush(QColor(48,55,64));p.setPen(QPen(QColor(180,200,210),2));p.drawRoundedRect(left,ry,right-left,50,6,6);
+        p.setPen(QPen(QColor(240,240,240),2,Qt::DashLine));p.drawLine(left+15,cy,right-15,cy);
+        p.setPen(QColor(170,220,235));p.drawText(left+10,ry+18,"RWY 27L");p.drawText(right-55,ry+18,"09R");
+        p.setPen(QPen(QColor(0,235,145,130),2));int cx=width()-75,rad=55;p.drawEllipse(QPoint(cx,cy),rad,rad);double a=qDegreesToRadians(double(phase));p.drawLine(cx,cy,cx+int(rad*qCos(a)),cy+int(rad*qSin(a)));
+        QStringList ids=states.keys();if(ids.isEmpty())ids<<"DEMO";
+        for(int i=0;i<ids.size()&&i<6;i++){QString id=ids[i],s=states.value(id,"WAITING");double target=(s=="DONE"||s=="CLEARED")?0.86:(s=="RUNNING"?0.55:(s=="FAILED"?0.30:0.14));double x=left+(right-left)*target;double y=ry-18-(i%3)*34;if(s=="RUNNING")y=cy-38;QColor c=s=="DONE"||s=="CLEARED"?QColor(90,230,140):(s=="FAILED"?QColor(245,90,90):QColor(255,205,70));p.save();p.translate(x,y);p.setBrush(c);p.setPen(Qt::NoPen);QPolygonF plane;plane<<QPointF(18,0)<<QPointF(2,-5)<<QPointF(-10,-15)<<QPointF(-13,-15)<<QPointF(-5,-4)<<QPointF(-20,-4)<<QPointF(-23,0)<<QPointF(-5,4)<<QPointF(-13,15)<<QPointF(-10,15)<<QPointF(2,5);p.drawPolygon(plane);p.restore();p.setPen(Qt::white);p.drawText(int(x)-24,int(y)-20,id+" ["+s+"]");}
     }
-
-private:
-    int sweepAngle;
-    QVector<Plane> planes;
+private: QTimer*timer; int phase; QMap<QString,QString> states;
 };
 
-class RunwayTab : public QWidget {
+class RunwayTab:public QWidget{
     Q_OBJECT
 public:
-    explicit RunwayTab(QWidget *parent = nullptr) : QWidget(parent) {
-        auto *mainLayout = new QVBoxLayout(this);
-
-        mainLayout->addWidget(new QLabel("<h2>Runway Control Tower — Live Radar (Member 1 - Mavia)</h2>"));
-
-        statusLabel = new QLabel("Runway Status: <b>IDLE</b>");
-        mainLayout->addWidget(statusLabel);
-
-        // Live Animated Radar & Planes
-        canvas = new RunwayCanvas(this);
-        mainLayout->addWidget(canvas);
-
-        runwayProgress = new QProgressBar(this);
-        runwayProgress->setRange(0, 100);
-        runwayProgress->setValue(0);
-        runwayProgress->setFormat("Runway Progress: %p%");
-        mainLayout->addWidget(runwayProgress);
-
-        flightTable = new QTableWidget(3, 4, this);
-        flightTable->setHorizontalHeaderLabels({"Flight ID", "Type", "Priority", "State"});
-        flightTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-        flightTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        flightTable->setSelectionBehavior(QAbstractItemView::SelectRows);
-        flightTable->setMaximumHeight(130);
-
-        addFlightRow(0, "FL303", "ARRIVAL", "1 (Emergency)", "WAITING");
-        addFlightRow(1, "FL101", "ARRIVAL", "2 (High)", "WAITING");
-        addFlightRow(2, "FL202", "DEPARTURE", "3 (Normal)", "WAITING");
-        mainLayout->addWidget(flightTable);
-
-        auto *btnLayout = new QHBoxLayout();
-        startBtn = new QPushButton("Start Runway Controller", this);
-        stopBtn  = new QPushButton("Stop (SIGINT)", this);
-        clearBtn = new QPushButton("Clear Log", this);
-        stopBtn->setEnabled(false);
-
-        btnLayout->addWidget(startBtn);
-        btnLayout->addWidget(stopBtn);
-        btnLayout->addWidget(clearBtn);
-        mainLayout->addLayout(btnLayout);
-
-        logBox = new QTextEdit(this);
-        logBox->setReadOnly(true);
-        logBox->setMaximumHeight(120);
-        logBox->setPlaceholderText("Live output from m1_runway/controller will appear here...");
-        mainLayout->addWidget(logBox);
-
-        proc = new QProcess(this);
-
-        connect(startBtn, &QPushButton::clicked, this, &RunwayTab::startController);
-        connect(stopBtn, &QPushButton::clicked, this, &RunwayTab::stopController);
-        connect(clearBtn, &QPushButton::clicked, logBox, &QTextEdit::clear);
-        connect(proc, &QProcess::readyReadStandardOutput, this, &RunwayTab::readOutput);
-        connect(proc, &QProcess::readyReadStandardError, this, &RunwayTab::readOutput);
-        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-                this, &RunwayTab::onFinished);
+    explicit RunwayTab(QWidget*p=nullptr):QWidget(p){
+        auto *main=new QVBoxLayout(this);main->addWidget(new QLabel("<h2>M1 Radar Tracking Engine — Live Control</h2>"));
+        status=new QLabel("Status: <b>IDLE</b>");main->addWidget(status);canvas=new RunwayCanvas(this);main->addWidget(canvas);
+        overall=new QProgressBar(this);overall->setRange(0,100);overall->setFormat("Flight progress: %p%");main->addWidget(overall);
+        legTable=new QTableWidget(0,4,this);legTable->setHorizontalHeaderLabels({"Flight","Leg","State","Progress"});legTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);legTable->setEditTriggers(QAbstractItemView::NoEditTriggers);main->addWidget(legTable);
+        auto *buttons=new QHBoxLayout();start=new QPushButton("Start M1 + Track 8 Legs",this);retry=new QPushButton("Retry Selected Leg",this);hold=new QPushButton("Hold Flight",this);resume=new QPushButton("Resume Flight",this);stop=new QPushButton("Stop",this);clear=new QPushButton("Clear Log",this);retry->setEnabled(false);hold->setEnabled(false);resume->setEnabled(false);stop->setEnabled(false);for(auto*b:{start,retry,hold,resume,stop,clear})buttons->addWidget(b);main->addLayout(buttons);
+        log=new QTextEdit(this);log->setReadOnly(true);log->setMaximumHeight(130);main->addWidget(log);proc=new QProcess(this);
+        connect(start,&QPushButton::clicked,this,&RunwayTab::startController);connect(stop,&QPushButton::clicked,this,&RunwayTab::stopController);connect(retry,&QPushButton::clicked,this,&RunwayTab::retrySelected);connect(clear,&QPushButton::clicked,log,&QTextEdit::clear);connect(proc,&QProcess::readyReadStandardOutput,this,&RunwayTab::readOutput);connect(proc,&QProcess::readyReadStandardError,this,&RunwayTab::readOutput);connect(proc,QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),this,&RunwayTab::finished);
     }
-
 private slots:
-    void startController() {
-        resetTable();
-        canvas->resetPlanes();
-        logBox->append("--- Starting m1_runway/controller ---");
-        runwayProgress->setValue(0);
-        statusLabel->setText("Runway Status: <b>RUNNING</b>");
-
-        QString workDir = QDir::cleanPath(QCoreApplication::applicationDirPath() + "/../m1_runway");
-        if (!QDir(workDir).exists("controller")) {
-            workDir = QDir::cleanPath(QDir::currentPath() + "/m1_runway");
-        }
-        proc->setWorkingDirectory(workDir);
-        proc->start("./controller");
-
-        if (!proc->waitForStarted(2000)) {
-            logBox->append("ERROR: Could not start ./controller in " + workDir);
-            statusLabel->setText("Runway Status: <b>ERROR</b>");
-            return;
-        }
-        startBtn->setEnabled(false);
-        stopBtn->setEnabled(true);
-    }
-
-    void stopController() {
-        if (proc->state() == QProcess::Running) {
-            logBox->append("--- Sending SIGINT to controller ---");
-            kill(static_cast<pid_t>(proc->processId()), SIGINT);
-        }
-    }
-
-    void readOutput() {
-        QByteArray data = proc->readAllStandardOutput() + proc->readAllStandardError();
-        QString text = QString::fromLocal8Bit(data);
-        for (const QString &line : text.split('\n', QString::SkipEmptyParts)) {
-            logBox->append(line);
-            parseLine(line);
-        }
-    }
-
-    void onFinished(int exitCode, QProcess::ExitStatus) {
-        logBox->append(QString("--- Controller exited (code %1) ---").arg(exitCode));
-        statusLabel->setText("Runway Status: <b>IDLE</b>");
-        startBtn->setEnabled(true);
-        stopBtn->setEnabled(false);
-        runwayProgress->setValue(100);
-    }
-
+    void startController(){reset();QString dir=QDir::cleanPath(QCoreApplication::applicationDirPath()+"/../m1_runway");if(!QDir(dir).exists("controller"))dir=QDir::cleanPath(QDir::currentPath()+"/m1_runway");proc->setWorkingDirectory(dir);log->append("--- Starting M1 controller ---");proc->start("./controller");if(!proc->waitForStarted(2000)){log->append("ERROR: controller could not start");return;}running=true;status->setText("Status: <b>RUNNING</b>");start->setEnabled(false);stop->setEnabled(true);hold->setEnabled(true);resume->setEnabled(true);QTimer::singleShot(250,this,[this]{sendFlight("FL901 CALL901 8 2 64\n");});}
+    void stopController(){if(proc->state()==QProcess::Running){log->append("--- SIGINT sent ---");::kill((pid_t)proc->processId(),SIGINT);}}
+    void retrySelected(){int r=legTable->currentRow();if(r<0)return;QString id=legTable->item(r,0)->text(),leg=legTable->item(r,1)->text();sendFlight("" );QFile f("/tmp/atc_retry");if(f.open(QIODevice::WriteOnly)){f.write((id+" "+leg+"\n").toUtf8());f.close();log->append("Retry requested: "+id+" leg "+leg);}}
+    void readOutput(){for(const QString&line:QString::fromLocal8Bit(proc->readAllStandardOutput()+proc->readAllStandardError()).split('\n',QString::SkipEmptyParts)){log->append(line);parse(line);}}
+    void finished(int code,QProcess::ExitStatus){log->append(QString("--- M1 exited (%1) ---").arg(code));status->setText("Status: <b>IDLE</b>");start->setEnabled(true);stop->setEnabled(false);hold->setEnabled(false);resume->setEnabled(false);running=false;}
 private:
-    QLabel *statusLabel;
-    RunwayCanvas *canvas;
-    QProgressBar *runwayProgress;
-    QTableWidget *flightTable;
-    QPushButton *startBtn;
-    QPushButton *stopBtn;
-    QPushButton *clearBtn;
-    QTextEdit *logBox;
-    QProcess *proc;
-
-    void addFlightRow(int row, const QString &id, const QString &type,
-                      const QString &prio, const QString &state) {
-        flightTable->setItem(row, 0, new QTableWidgetItem(id));
-        flightTable->setItem(row, 1, new QTableWidgetItem(type));
-        flightTable->setItem(row, 2, new QTableWidgetItem(prio));
-        auto *stateItem = new QTableWidgetItem(state);
-        stateItem->setBackground(QColor(220, 220, 220));
-        flightTable->setItem(row, 3, stateItem);
-    }
-
-    void resetTable() {
-        const QString ids[3] = {"FL303", "FL101", "FL202"};
-        for (int i = 0; i < 3; i++) updateFlightState(ids[i], "WAITING");
-    }
-
-    void updateFlightState(const QString &id, const QString &state) {
-        canvas->setPlaneState(id, state);
-        for (int r = 0; r < flightTable->rowCount(); r++) {
-            if (flightTable->item(r, 0)->text() == id) {
-                auto *item = flightTable->item(r, 3);
-                item->setText(state);
-                if (state == "APPROACH") {
-                    item->setBackground(QColor(255, 243, 176));
-                    runwayProgress->setValue(33);
-                } else if (state == "ON_RUNWAY") {
-                    item->setBackground(QColor(173, 216, 230));
-                    runwayProgress->setValue(66);
-                } else if (state == "CLEARED") {
-                    item->setBackground(QColor(180, 240, 180));
-                    runwayProgress->setValue(100);
-                } else {
-                    item->setBackground(QColor(220, 220, 220));
-                }
-                break;
-            }
-        }
-    }
-
-    void parseLine(const QString &line) {
-        QRegularExpression re(R"(\[reader\]\s+got:\s+(FL\d+)\s+\w+\s+(\w+))");
-        auto match = re.match(line);
-        if (match.hasMatch()) {
-            QString id = match.captured(1);
-            QString state = match.captured(2);
-            updateFlightState(id, state);
-            statusLabel->setText(QString("Runway Status: <b>%1 → %2</b>").arg(id, state));
-        }
-    }
+    QLabel*status;RunwayCanvas*canvas;QProgressBar*overall;QTableWidget*legTable;QTextEdit*log;QPushButton*start,*retry,*hold,*resume,*stop,*clear;QProcess*proc;bool running=false;QMap<QString,int> progress;
+    void reset(){canvas->reset();legTable->setRowCount(0);overall->setValue(0);progress.clear();log->clear();}
+    void sendFlight(const QString&s){if(s.isEmpty())return;QFile f("/tmp/atc_flights");if(f.open(QIODevice::WriteOnly)){f.write(s.toUtf8());f.close();}}
+    void row(const QString&id,const QString&leg,const QString&state,int pct){int found=-1;for(int r=0;r<legTable->rowCount();r++)if(legTable->item(r,0)->text()==id&&legTable->item(r,1)->text()==leg)found=r;if(found<0){found=legTable->rowCount();legTable->insertRow(found);legTable->setItem(found,0,new QTableWidgetItem(id));legTable->setItem(found,1,new QTableWidgetItem(leg));legTable->setItem(found,2,new QTableWidgetItem(state));legTable->setItem(found,3,new QTableWidgetItem(QString::number(pct)+"%"));}else{legTable->item(found,2)->setText(state);legTable->item(found,3)->setText(QString::number(pct)+"%");}if(state=="FAILED")legTable->item(found,2)->setBackground(QColor(255,150,150));else if(state=="DONE")legTable->item(found,2)->setBackground(QColor(170,240,180));else legTable->item(found,2)->setBackground(QColor(255,235,170));}
+    void parse(const QString&line){QRegularExpression p("LEG_PROGRESS\\s+(\\S+)\\s+(\\d+)\\s+(\\d+)");auto m=p.match(line);if(m.hasMatch()){QString id=m.captured(1),leg=m.captured(2);int pct=m.captured(3).toInt();canvas->setState(id,"RUNNING");row(id,leg,"RUNNING",pct);int sum=0;for(auto v:progress)sum+=v;progress[id+":"+leg]=pct;sum=0;for(auto v:progress)sum+=v;overall->setValue(progress.isEmpty()?0:sum/progress.size());status->setText("Status: <b>Tracking "+id+" leg "+leg+"</b>");return;}QRegularExpression done("(LEG_FINISHED|LEG_FAILED|LEG_RETRY)\\s+(\\S+)\\s+(\\d+)");m=done.match(line);if(m.hasMatch()){QString kind=m.captured(1),id=m.captured(2),leg=m.captured(3);bool ok=kind=="LEG_FINISHED";row(id,leg,ok?"DONE":(kind=="LEG_FAILED"?"FAILED":"RETRYING"),ok?100:0);canvas->setState(id,ok?"DONE":"FAILED");retry->setEnabled(!ok);return;}QRegularExpression fc("FLIGHT_COMPLETE\\s+(\\S+)\\s+(\\d+)/(\\d+)");m=fc.match(line);if(m.hasMatch()){canvas->setState(m.captured(1),"DONE");overall->setValue(100);status->setText("Status: <b>Flight complete</b>");}}
 };
