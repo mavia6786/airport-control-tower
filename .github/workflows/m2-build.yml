@@ -1,0 +1,23 @@
+
+name: M2 Build Check
+
+on:
+  push:
+    branches:
+      - m2-gates
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install GCC
+        run: sudo apt-get update && sudo apt-get install -y gcc
+
+      - name: Compile M2 manager
+        run: gcc -Wall -Wextra -pthread m2_gates/ops_manager.c -o /tmp/ops_manager
+
+      - name: Compile scheduling simulation
+        run: gcc -Wall -Wextra m2_gates/gates_sim.c -o /tmp/gates_sim
