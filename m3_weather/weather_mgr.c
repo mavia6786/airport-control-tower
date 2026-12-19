@@ -1,5 +1,6 @@
 
 #include <stdio.h>
+#include <time.h>
 
 #include <stdlib.h>
 
@@ -50,6 +51,7 @@ typedef struct { int used; char flight[16]; int time; char type; } slot_t;
 static volatile sig_atomic_t running = 1;
 
 static volatile sig_atomic_t change_wx = 0;
+static time_t manual_until = 0;
 
 
 
@@ -117,7 +119,13 @@ static void *weather_thread(void *arg) {
 
         if (sscanf(line, "%15s %d %d", st, &vis, &wind) == 3)
 
-            publish(st, vis, wind);
+        {
+            int manual;
+            pthread_mutex_lock(&wx_lock);
+            manual = (time(NULL) < manual_until);
+            pthread_mutex_unlock(&wx_lock);
+            if (!manual) publish(st, vis, wind);
+        }
 
     }
 
@@ -155,9 +163,9 @@ static void *allocator_thread(void *arg) {
 
         get_state(st, sizeof st);
 
-        if (strcmp(st, "STORM") == 0) {
+        if (strcmp(st, "STORM") == 0 || strcmp(st, "FOG") == 0) {
 
-            printf("[alloc %d] %s DENIED (storm)\n", id, r.flight);
+            printf("[alloc %d] %s DENIED (%s, runway closed)\n", id, r.flight, st);
 
             fflush(stdout);
 
@@ -167,11 +175,17 @@ static void *allocator_thread(void *arg) {
 
 
 
+        sigset_t blk, oldm;
+        sigemptyset(&blk);
+        sigaddset(&blk, SIGINT);
+        sigaddset(&blk, SIGUSR1);
+        pthread_sigmask(SIG_BLOCK, &blk, &oldm);
         pthread_mutex_lock(&slot_lock);
 
         int i = r.time / SLOT_LEN;
 
-        if (i < 0) i = 0;while (i < MAX_SLOTS && table[i].used) i++;
+        if (i < 0) i = 0;
+        while (i < MAX_SLOTS && table[i].used) i++;
         int ok = (i < MAX_SLOTS);
         if (ok) {
             table[i].used = 1;
@@ -180,6 +194,7 @@ static void *allocator_thread(void *arg) {
             table[i].type = r.type;
         }
         pthread_mutex_unlock(&slot_lock);
+        pthread_sigmask(SIG_SETMASK, &oldm, NULL);
 
         if (ok)
             printf("[alloc %d] %s %c -> slot at minute %d\n",
@@ -192,7 +207,7 @@ static void *allocator_thread(void *arg) {
 }
 
 static void *logger_thread(void *arg) {
- arg;
+    (void)arg;
     char st[16];
     while (running) {
         sleep(5);
@@ -333,6 +348,9 @@ int main(void) {
         if (change_wx) {
             change_wx = 0;
             ci = (ci + 1) % 4;
+            pthread_mutex_lock(&wx_lock);
+            manual_until = time(NULL) + 15;
+            pthread_mutex_unlock(&wx_lock);
             publish(cycle[ci], 5, 20);
         }
         int pr = poll(&pfd, 1, 200);
