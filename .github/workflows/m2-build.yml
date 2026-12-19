@@ -23,3 +23,9 @@ jobs:
 
       - name: Compile simulation
         run: gcc -Wall -Wextra m2_gates/gates_sim.c -o /tmp/gates_sim
+        
+
+      - name: Compile arrival queue
+        run: |
+          cd m2_gates
+          gcc -Wall -Wextra -c arrival_queue.c -o arrival_queue.o
