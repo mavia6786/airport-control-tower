@@ -25,3 +25,4 @@
 
 // Member 2: get process information
 #define SYS_getprocinfo 23
+#define SYS_getexittime 24

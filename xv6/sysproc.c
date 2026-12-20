@@ -113,3 +113,12 @@ sys_getprocinfo(void)
 
   return getprocinfo(pid);
 }
+
+int
+sys_getexittime(void)
+{
+  int pid;
+  if(argint(0, &pid) < 0)
+    return -1;
+  return getexittime(pid);
+}

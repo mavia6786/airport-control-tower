@@ -93,6 +93,7 @@ extern int sys_wait(void);
 extern int sys_write(void);
 extern int sys_uptime(void);
 extern int sys_setpriority(void);
+extern int sys_getexittime(void);
 extern int sys_getprocinfo(void);  // Member 2
 
 static int (*syscalls[])(void) = {
@@ -119,6 +120,7 @@ static int (*syscalls[])(void) = {
 [SYS_close]   sys_close,
 [SYS_setpriority] sys_setpriority,
 [SYS_getprocinfo] sys_getprocinfo,
+[SYS_getexittime] sys_getexittime,
 };
 
 void
