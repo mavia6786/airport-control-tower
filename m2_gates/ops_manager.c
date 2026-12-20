@@ -1,4 +1,6 @@
 
+#define _DEFAULT_SOURCE
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +14,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <limits.h>
 
 #include "arrival_queue.h"
 
@@ -24,6 +27,8 @@
 #define TOKEN_CAPACITY 20
 #define TOKENS_PER_FLIGHT 2
 #define TOKEN_REFILL_AMOUNT 1
+
+#define CUSTOM_STACK_SIZE (256 * 1024)
 
 typedef enum {
     WAITING,
@@ -55,6 +60,7 @@ static int gui_mode = 0;
 
 static volatile sig_atomic_t stop = 0;
 static volatile sig_atomic_t timer_tick = 0;
+static volatile sig_atomic_t m1_disconnected = 0;
 
 static pthread_mutex_t queue_mutex =
     PTHREAD_MUTEX_INITIALIZER;
@@ -63,6 +69,10 @@ static sem_t runway_sem;
 
 static int fifo_flights_fd = -1;
 static int fifo_cleared_fd = -1;
+
+/* Track which FIFOs this process created */
+static int fifo_flights_created = 0;
+static int fifo_cleared_created = 0;
 
 /* GUI event output */
 static void gui_active_event(void)
@@ -83,18 +93,46 @@ static void gui_completed_event(const char *id)
         printf("GUI:COMPLETED %s\n", id);
 }
 
-/* Timer signal */
+/* Timer signal handler */
 static void timer_handler(int sig)
 {
     (void)sig;
     timer_tick = 1;
 }
 
-/* Stop signal */
+/* Stop signal handler */
 static void stop_handler(int sig)
 {
     (void)sig;
     stop = 1;
+}
+
+/* Clean up FIFO resources */
+static void cleanup_fifos(void)
+{
+    if (fifo_flights_fd >= 0) {
+        close(fifo_flights_fd);
+        fifo_flights_fd = -1;
+    }
+
+    if (fifo_cleared_fd >= 0) {
+        close(fifo_cleared_fd);
+        fifo_cleared_fd = -1;
+    }
+
+    if (fifo_flights_created) {
+        if (unlink(FIFO_FLIGHTS) == 0 || errno == ENOENT)
+            printf("[M2] Removed FIFO: %s\n", FIFO_FLIGHTS);
+
+        fifo_flights_created = 0;
+    }
+
+    if (fifo_cleared_created) {
+        if (unlink(FIFO_CLEARED) == 0 || errno == ENOENT)
+            printf("[M2] Removed FIFO: %s\n", FIFO_CLEARED);
+
+        fifo_cleared_created = 0;
+    }
 }
 
 /* Flight schedule parser child */
@@ -141,6 +179,7 @@ static int load_schedule(void)
 
     if (pid == 0) {
         dup2(pipefd[1], STDOUT_FILENO);
+
         close(pipefd[0]);
         close(pipefd[1]);
 
@@ -279,19 +318,36 @@ static int send_flight(int index)
         flights[index].service_time,
         TOKENS_PER_FLIGHT);
 
+    size_t length = strlen(message);
+
     ssize_t result = write(
         fifo_flights_fd,
         message,
-        strlen(message)
+        length
     );
 
-    if (result < 0) {
-        perror("FIFO flight write");
+    if (result != (ssize_t)length) {
+
+        int saved_errno = (result < 0) ? errno : EIO;
+
+        if (saved_errno == EPIPE) {
+            m1_disconnected = 1;
+
+            printf("[M2] M1 disconnected (EPIPE). "
+                   "Flight remains waiting.\n");
+        }
+        else {
+            errno = saved_errno;
+            perror("[M2] FIFO flight write");
+        }
 
         pthread_mutex_lock(&queue_mutex);
 
         if (flights[index].state == ACTIVE) {
+
             flights[index].state = WAITING;
+            flights[index].admitted = 0;
+
             active_flights--;
 
             radio_tokens += TOKENS_PER_FLIGHT;
@@ -300,6 +356,7 @@ static int send_flight(int index)
                 radio_tokens = TOKEN_CAPACITY;
 
             sem_post(&runway_sem);
+
             gui_active_event();
         }
 
@@ -504,7 +561,7 @@ static void process_command(char *command)
         printf("Unknown command.\n");
 }
 
-/* Timer thread */
+/* Bandwidth timer thread */
 static void *timer_thread(void *arg)
 {
     (void)arg;
@@ -544,7 +601,9 @@ static int count_unfinished(void)
 /* Dispatch available flights */
 static void dispatch_available(int use_priority)
 {
-    while (!stop && active_flights < MAX_RUNWAY_SLOTS) {
+    while (!stop &&
+           !m1_disconnected &&
+           active_flights < MAX_RUNWAY_SLOTS) {
 
         pthread_mutex_lock(&queue_mutex);
 
@@ -646,6 +705,9 @@ int main(int argc, char *argv[])
         gui_mode = 1;
     }
 
+    /* Prevent process termination when FIFO reader closes */
+    signal(SIGPIPE, SIG_IGN);
+
     printf("====================================\n");
     printf(" AIRPORT CONTROL TOWER - M2 MODULE\n");
     printf(" Arrival Queue and Radio Bandwidth\n");
@@ -661,6 +723,7 @@ int main(int argc, char *argv[])
         return 1;
     }
 
+    /* Install signal handlers */
     struct sigaction sa = {0};
     sa.sa_handler = timer_handler;
     sigemptyset(&sa.sa_mask);
@@ -672,57 +735,146 @@ int main(int argc, char *argv[])
     sigaction(SIGINT, &si, NULL);
     sigaction(SIGTERM, &si, NULL);
 
+    /* Start periodic timer */
     struct itimerval timer = {0};
 
     timer.it_value.tv_usec = 100000;
     timer.it_interval.tv_usec = 100000;
 
-    setitimer(ITIMER_REAL, &timer, NULL);
+    if (setitimer(ITIMER_REAL, &timer, NULL) == -1) {
+        perror("setitimer");
+        sem_destroy(&runway_sem);
+        return 1;
+    }
 
-    if (mkfifo(FIFO_FLIGHTS, 0666) == -1 &&
-        errno != EEXIST) {
+    /* Create flight FIFO */
+    if (mkfifo(FIFO_FLIGHTS, 0666) == 0) {
+        fifo_flights_created = 1;
+    }
+    else if (errno != EEXIST) {
         perror("mkfifo flights");
         sem_destroy(&runway_sem);
         return 1;
     }
 
-    if (mkfifo(FIFO_CLEARED, 0666) == -1 &&
-        errno != EEXIST) {
+    /* Create clearance FIFO */
+    if (mkfifo(FIFO_CLEARED, 0666) == 0) {
+        fifo_cleared_created = 1;
+    }
+    else if (errno != EEXIST) {
         perror("mkfifo cleared");
+
+        cleanup_fifos();
         sem_destroy(&runway_sem);
         return 1;
     }
 
-    fifo_flights_fd = open(FIFO_FLIGHTS, O_RDWR);
-    fifo_cleared_fd = open(
-        FIFO_CLEARED, O_RDWR | O_NONBLOCK
+    /*
+     * Open flight FIFO for writing.
+     * Wait for M1 to open its reading end.
+     */
+    fifo_flights_fd = open(
+        FIFO_FLIGHTS,
+        O_WRONLY | O_NONBLOCK
     );
 
-    if (fifo_flights_fd < 0 || fifo_cleared_fd < 0) {
-        perror("FIFO open");
+    while (fifo_flights_fd < 0 &&
+           errno == ENXIO &&
+           !stop) {
 
-        if (fifo_flights_fd >= 0)
-            close(fifo_flights_fd);
+        usleep(100000);
 
-        if (fifo_cleared_fd >= 0)
-            close(fifo_cleared_fd);
+        fifo_flights_fd = open(
+            FIFO_FLIGHTS,
+            O_WRONLY | O_NONBLOCK
+        );
+    }
 
+    if (fifo_flights_fd < 0) {
+        if (!stop)
+            perror("FIFO flights open");
+
+        cleanup_fifos();
         sem_destroy(&runway_sem);
         return 1;
     }
+
+    /* Open clearance FIFO */
+    fifo_cleared_fd = open(
+        FIFO_CLEARED,
+        O_RDWR | O_NONBLOCK
+    );
+
+    if (fifo_cleared_fd < 0) {
+        perror("FIFO cleared open");
+
+        cleanup_fifos();
+        sem_destroy(&runway_sem);
+        return 1;
+    }
+
+    printf("[M2] Both FIFO descriptors opened.\n");
 
     radio_tokens = TOKEN_CAPACITY;
 
+    /*
+     * Create bandwidth timer thread with
+     * a custom, non-default stack size.
+     */
     pthread_t timer_tid;
+    pthread_attr_t thread_attr;
 
-    if (pthread_create(&timer_tid, NULL,
-                       timer_thread, NULL) != 0) {
-        perror("pthread_create");
-        close(fifo_flights_fd);
-        close(fifo_cleared_fd);
+    int thread_result = pthread_attr_init(&thread_attr);
+
+    if (thread_result != 0) {
+        fprintf(stderr, "Thread attribute init: %s\n",
+                strerror(thread_result));
+
+        cleanup_fifos();
         sem_destroy(&runway_sem);
         return 1;
     }
+
+    size_t custom_stack_size = CUSTOM_STACK_SIZE;
+
+    if (custom_stack_size < PTHREAD_STACK_MIN)
+        custom_stack_size = PTHREAD_STACK_MIN;
+
+    thread_result = pthread_attr_setstacksize(
+        &thread_attr,
+        custom_stack_size
+    );
+
+    if (thread_result != 0) {
+        fprintf(stderr, "Stack size error: %s\n",
+                strerror(thread_result));
+
+        pthread_attr_destroy(&thread_attr);
+        cleanup_fifos();
+        sem_destroy(&runway_sem);
+        return 1;
+    }
+
+    thread_result = pthread_create(
+        &timer_tid,
+        &thread_attr,
+        timer_thread,
+        NULL
+    );
+
+    pthread_attr_destroy(&thread_attr);
+
+    if (thread_result != 0) {
+        fprintf(stderr, "Thread creation error: %s\n",
+                strerror(thread_result));
+
+        cleanup_fifos();
+        sem_destroy(&runway_sem);
+        return 1;
+    }
+
+    printf("[M2] Bandwidth thread created "
+           "with custom 256 KB stack.\n");
 
     int choice = 1;
 
@@ -745,15 +897,17 @@ int main(int argc, char *argv[])
 
     run_queue_manager(choice == 2);
 
+    /* Begin shutdown */
     stop = 1;
 
     struct itimerval stop_timer = {0};
-    setitimer(ITIMER_REAL, &stop_timer, NULL);
+
+    if (setitimer(ITIMER_REAL, &stop_timer, NULL) == -1)
+        perror("stop timer");
 
     pthread_join(timer_tid, NULL);
 
-    close(fifo_flights_fd);
-    close(fifo_cleared_fd);
+    cleanup_fifos();
 
     sem_destroy(&runway_sem);
     pthread_mutex_destroy(&queue_mutex);

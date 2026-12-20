@@ -1,3 +1,4 @@
+
 #include "types.h"
 #include "x86.h"
 #include "defs.h"
@@ -99,4 +100,16 @@ sys_setpriority(void)
   if(argint(0, &pid) < 0 || argint(1, &level) < 0)
     return -1;
   return setpriority(pid, level);
+}
+
+// Member 2: get process information
+int
+sys_getprocinfo(void)
+{
+  int pid;
+
+  if(argint(0, &pid) < 0)
+    return -1;
+
+  return getprocinfo(pid);
 }
