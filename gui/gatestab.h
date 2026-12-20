@@ -16,6 +16,10 @@
 #include <QFileInfo>
 #include <QCoreApplication>
 #include <QRegularExpression>
+#include <QFrame>
+#include <QAbstractItemView>
+#include <QFont>
+#include <QtGlobal>
 
 class GatesTab : public QWidget {
     Q_OBJECT
@@ -24,22 +28,238 @@ public:
     explicit GatesTab(QWidget *parent = nullptr)
         : QWidget(parent)
     {
-        auto *mainLayout = new QVBoxLayout(this);
+        setObjectName("GatesTab");
 
-        mainLayout->addWidget(
-            new QLabel(
-                "<h2>Gates & Groundcrew Operations (Member 2)</h2>"
-            )
+        setStyleSheet(R"(
+            QWidget#GatesTab {
+                background-color: #0B1220;
+                color: #E5E7EB;
+                font-family: "Segoe UI", Arial;
+                font-size: 13px;
+            }
+
+            QLabel {
+                color: #E5E7EB;
+            }
+
+            QLabel#mainTitle {
+                color: #F8FAFC;
+                font-size: 25px;
+                font-weight: bold;
+            }
+
+            QLabel#subtitle {
+                color: #94A3B8;
+                font-size: 12px;
+            }
+
+            QLabel#statusLabel {
+                background-color: #172554;
+                color: #60A5FA;
+                border: 1px solid #1D4ED8;
+                border-radius: 8px;
+                padding: 10px;
+                font-weight: bold;
+            }
+
+            QFrame#panel {
+                background-color: #111C30;
+                border: 1px solid #263650;
+                border-radius: 12px;
+            }
+
+            QLabel#sectionTitle {
+                color: #F8FAFC;
+                font-size: 15px;
+                font-weight: bold;
+            }
+
+            QProgressBar {
+                background-color: #1E293B;
+                color: #FFFFFF;
+                border: none;
+                border-radius: 7px;
+                height: 25px;
+                text-align: center;
+                font-weight: bold;
+            }
+
+            QProgressBar::chunk {
+                background-color: #2563EB;
+                border-radius: 7px;
+            }
+
+            QTableWidget {
+                background-color: #111C30;
+                alternate-background-color: #16243A;
+                color: #E2E8F0;
+                border: 1px solid #263650;
+                border-radius: 8px;
+                gridline-color: #263650;
+                selection-background-color: #1D4ED8;
+                selection-color: white;
+            }
+
+            QHeaderView::section {
+                background-color: #1E293B;
+                color: #93C5FD;
+                padding: 12px;
+                border: none;
+                border-bottom: 2px solid #2563EB;
+                font-weight: bold;
+            }
+
+            QTableWidget::item {
+                padding: 8px;
+            }
+
+            QPushButton {
+                background-color: #1E293B;
+                color: #E2E8F0;
+                border: 1px solid #334155;
+                border-radius: 8px;
+                padding: 11px 18px;
+                font-weight: bold;
+            }
+
+            QPushButton:hover {
+                background-color: #334155;
+                border: 1px solid #60A5FA;
+            }
+
+            QPushButton:disabled {
+                background-color: #172033;
+                color: #64748B;
+                border: 1px solid #263650;
+            }
+
+            QPushButton#startBtn {
+                background-color: #2563EB;
+                color: white;
+                border: none;
+            }
+
+            QPushButton#startBtn:hover {
+                background-color: #1D4ED8;
+            }
+
+            QPushButton#stopBtn {
+                background-color: #991B1B;
+                color: white;
+                border: none;
+            }
+
+            QPushButton#stopBtn:hover {
+                background-color: #B91C1C;
+            }
+
+            QPushButton#clearBtn {
+                background-color: #334155;
+                color: #E2E8F0;
+            }
+
+            QTextEdit {
+                background-color: #080F1D;
+                color: #86EFAC;
+                border: 1px solid #263650;
+                border-radius: 8px;
+                padding: 10px;
+                font-family: Consolas, monospace;
+                font-size: 12px;
+            }
+        )");
+
+        auto *mainLayout = new QVBoxLayout(this);
+        mainLayout->setContentsMargins(22, 20, 22, 20);
+        mainLayout->setSpacing(16);
+
+        // HEADER
+
+        auto *headerLayout = new QHBoxLayout();
+
+        auto *titleLayout = new QVBoxLayout();
+
+        auto *title = new QLabel("GATES OPERATIONS");
+        title->setObjectName("mainTitle");
+
+        auto *subtitle = new QLabel(
+            "AIRPORT CONTROL TOWER  /  MEMBER 02"
+        );
+        subtitle->setObjectName("subtitle");
+
+        titleLayout->addWidget(title);
+        titleLayout->addWidget(subtitle);
+
+        headerLayout->addLayout(titleLayout);
+        headerLayout->addStretch();
+
+        auto *systemTag = new QLabel("M2  |  GROUND CONTROL");
+        systemTag->setStyleSheet(
+            "background:#172554;"
+            "color:#93C5FD;"
+            "border:1px solid #1D4ED8;"
+            "border-radius:8px;"
+            "padding:9px;"
+            "font-weight:bold;"
         );
 
+        headerLayout->addWidget(systemTag);
+
+        mainLayout->addLayout(headerLayout);
+
+        // STATUS PANEL
+
+        auto *statusPanel = new QFrame(this);
+        statusPanel->setObjectName("panel");
+
+        auto *statusLayout = new QVBoxLayout(statusPanel);
+        statusLayout->setContentsMargins(16, 14, 16, 14);
+        statusLayout->setSpacing(10);
+
+        auto *statusHeading = new QLabel("SYSTEM STATUS");
+        statusHeading->setObjectName("sectionTitle");
+
         statusLabel = new QLabel("Gates Status: IDLE");
-        mainLayout->addWidget(statusLabel);
+        statusLabel->setObjectName("statusLabel");
+
+        statusLayout->addWidget(statusHeading);
+        statusLayout->addWidget(statusLabel);
+
+        mainLayout->addWidget(statusPanel);
+
+        // GATE CAPACITY PANEL
+
+        auto *gatePanel = new QFrame(this);
+        gatePanel->setObjectName("panel");
+
+        auto *gateLayout = new QVBoxLayout(gatePanel);
+        gateLayout->setContentsMargins(16, 14, 16, 14);
+        gateLayout->setSpacing(10);
+
+        auto *gateHeading = new QLabel("GATE CAPACITY");
+        gateHeading->setObjectName("sectionTitle");
 
         gateBar = new QProgressBar(this);
         gateBar->setRange(0, 3);
         gateBar->setValue(0);
         gateBar->setFormat("Active Gates: %v / %m");
-        mainLayout->addWidget(gateBar);
+
+        gateLayout->addWidget(gateHeading);
+        gateLayout->addWidget(gateBar);
+
+        mainLayout->addWidget(gatePanel);
+
+        // FLIGHT TABLE PANEL
+
+        auto *tablePanel = new QFrame(this);
+        tablePanel->setObjectName("panel");
+
+        auto *tableLayout = new QVBoxLayout(tablePanel);
+        tableLayout->setContentsMargins(16, 14, 16, 14);
+        tableLayout->setSpacing(12);
+
+        auto *tableHeading = new QLabel("FLIGHT OPERATIONS");
+        tableHeading->setObjectName("sectionTitle");
 
         jobTable = new QTableWidget(0, 4, this);
 
@@ -54,6 +274,8 @@ public:
             QHeaderView::Stretch
         );
 
+        jobTable->verticalHeader()->setVisible(false);
+
         jobTable->setEditTriggers(
             QAbstractItemView::NoEditTriggers
         );
@@ -62,13 +284,31 @@ public:
             QAbstractItemView::SelectRows
         );
 
-        mainLayout->addWidget(jobTable);
+        jobTable->setAlternatingRowColors(true);
+        jobTable->setShowGrid(false);
+        jobTable->setMinimumHeight(190);
 
-        auto *btnLayout = new QHBoxLayout();
+        tableLayout->addWidget(tableHeading);
+        tableLayout->addWidget(jobTable);
 
-        startBtn = new QPushButton("Build & Start M2", this);
-        stopBtn = new QPushButton("Stop M2", this);
-        clearBtn = new QPushButton("Clear Log", this);
+        mainLayout->addWidget(tablePanel);
+
+        // CONTROL BUTTONS
+
+        auto *buttonPanel = new QFrame(this);
+        buttonPanel->setObjectName("panel");
+
+        auto *btnLayout = new QHBoxLayout(buttonPanel);
+        btnLayout->setContentsMargins(14, 14, 14, 14);
+        btnLayout->setSpacing(10);
+
+        startBtn = new QPushButton("BUILD & START M2", this);
+        stopBtn = new QPushButton("STOP M2", this);
+        clearBtn = new QPushButton("CLEAR LOG", this);
+
+        startBtn->setObjectName("startBtn");
+        stopBtn->setObjectName("stopBtn");
+        clearBtn->setObjectName("clearBtn");
 
         stopBtn->setEnabled(false);
 
@@ -76,15 +316,34 @@ public:
         btnLayout->addWidget(stopBtn);
         btnLayout->addWidget(clearBtn);
 
-        mainLayout->addLayout(btnLayout);
+        mainLayout->addWidget(buttonPanel);
+
+        // LIVE LOG PANEL
+
+        auto *logPanel = new QFrame(this);
+        logPanel->setObjectName("panel");
+
+        auto *logLayout = new QVBoxLayout(logPanel);
+        logLayout->setContentsMargins(16, 14, 16, 14);
+        logLayout->setSpacing(10);
+
+        auto *logHeading = new QLabel("LIVE ACTIVITY LOG");
+        logHeading->setObjectName("sectionTitle");
 
         logBox = new QTextEdit(this);
         logBox->setReadOnly(true);
+        logBox->setMinimumHeight(130);
+
         logBox->setPlaceholderText(
-            "Live M2 output will appear here..."
+            "Waiting for M2 operations..."
         );
 
-        mainLayout->addWidget(logBox);
+        logLayout->addWidget(logHeading);
+        logLayout->addWidget(logBox);
+
+        mainLayout->addWidget(logPanel);
+
+        // PROCESS SETUP
 
         buildProc = new QProcess(this);
         runProc = new QProcess(this);
@@ -412,13 +671,16 @@ private:
         item->setText(state);
 
         if (state == "ACTIVE") {
-            item->setBackground(QColor(173, 216, 230));
+            item->setForeground(QColor("#60A5FA"));
+            item->setBackground(QColor("#172554"));
         }
         else if (state == "COMPLETED") {
-            item->setBackground(QColor(180, 240, 180));
+            item->setForeground(QColor("#86EFAC"));
+            item->setBackground(QColor("#14352B"));
         }
         else {
-            item->setBackground(QColor(220, 220, 220));
+            item->setForeground(QColor("#CBD5E1"));
+            item->setBackground(QColor("#263449"));
         }
     }
 
