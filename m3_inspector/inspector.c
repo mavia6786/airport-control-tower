@@ -217,7 +217,7 @@ static void *worker(void *arg) {
         if (good) sem_post(&verified);
         else {
             char msg[64];
-            snprintf(msg, sizeof msg, "%s %d\n", j.flight, j.leg);
+            snprintf(msg, sizeof msg, "%s %d\n", j.flight, j.leg - 1);
             send_fifo(FIFO_RETRY, msg);
         }
     }
@@ -337,14 +337,17 @@ int main(int argc, char **argv) {
             continue;
         }
         struct job j;
-        if (sscanf(line, "%31s %d %d %255s %127s", j.flight, &j.leg, &j.nlegs, j.path, j.want) != 5) {
+        if (sscanf(line, "%31s %d %255s %127s %d",
+                   j.flight, &j.leg, j.path, j.want, &j.nlegs) != 5) {
             printf("[inspector] bad line: %s", line);
             continue;
         }
-        if (j.nlegs < 1 || j.nlegs > MAXL || j.leg < 1 || j.leg > j.nlegs) {
+        if (j.nlegs < 1 || j.nlegs > MAXL ||
+            j.leg < 0 || j.leg >= j.nlegs) {
             printf("[inspector] bad leg numbers: %s", line);
             continue;
         }
+        j.leg++;
         submit(&j);
     }
 
