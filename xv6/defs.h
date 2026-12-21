@@ -98,8 +98,8 @@ void            picinit(void);
 // pipe.c
 int             pipealloc(struct file**, struct file**);
 void            pipeclose(struct pipe*, int);
-int             piperead(struct pipe*, char*, int);
-int             pipewrite(struct pipe*, char*, int);
+void            piperead(struct pipe*, char*, int);
+void            pipewrite(struct pipe*, char*, int);
 
 //PAGEBREAK: 16
 // proc.c
@@ -109,6 +109,7 @@ int             fork(void);
 int             growproc(int);
 int             kill(int);
 int             setpriority(int, int);
+int             getprocinfo(int);  // Member 2: process information
 struct cpu*     mycpu(void);
 struct proc*    myproc();
 void            pinit(void);
@@ -180,12 +181,12 @@ int             allocuvm(pde_t*, uint, uint);
 int             deallocuvm(pde_t*, uint, uint);
 void            freevm(pde_t*);
 void            inituvm(pde_t*, char*, uint);
-int             loaduvm(pde_t*, char*, struct inode*, uint, uint);
+int             loaduvm(pde_t*, struct inode*, uint, uint);
 pde_t*          copyuvm(pde_t*, uint);
 void            switchuvm(struct proc*);
 void            switchkvm(void);
 int             copyout(pde_t*, uint, void*, uint);
-void            clearpteu(pde_t *pgdir, char *uva);
+void            clearpteu(pde_t*, char*);
 
 // number of elements in fixed-size array
 #define NELEM(x) (sizeof(x)/sizeof((x)[0]))
