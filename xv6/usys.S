@@ -1,3 +1,4 @@
+
 #include "syscall.h"
 #include "traps.h"
 
@@ -30,3 +31,6 @@ SYSCALL(sbrk)
 SYSCALL(sleep)
 SYSCALL(uptime)
 SYSCALL(setpriority)
+
+// Member 2
+SYSCALL(getprocinfo)
