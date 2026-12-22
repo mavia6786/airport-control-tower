@@ -21,8 +21,8 @@ m2:
 	cd m2_gates && $(CC) -Wall -Wextra groundcrew.c -o groundcrew
 
 m3:
-	cd m3_weather && $(CC) -Wall -Wextra wxgen.c -o wxgen
-	cd m3_weather && $(CC) -Wall -Wextra -pthread weather_mgr.c -o weather_mgr
+	cd m3_inspector && $(CC) -Wall -Wextra -pthread inspector.c -o inspector
+	cd m3_inspector && $(CC) -Wall -Wextra buffer_exp.c -o buffer_exp
 
 gui:
 	mkdir -p build
@@ -39,7 +39,7 @@ run: all
 
 clean:
 	$(MAKE) -C module1-242809 clean
-	rm -f m2_gates/ops_manager m2_gates/groundcrew m3_weather/wxgen m3_weather/weather_mgr
+	rm -f m2_gates/ops_manager m2_gates/groundcrew m3_inspector/inspector m3_inspector/buffer_exp
 	rm -rf build
 
 .PHONY: all m1 m2 m3 gui test experiments run clean

@@ -7,4 +7,4 @@ TARGET = atc_gui
 TEMPLATE = app
 INCLUDEPATH += . ../gui
 SOURCES += main.cpp
-HEADERS += radar_model.h radar_widgets.h radartab.h ../gui/gatestab.h ../gui/weathertab.h
+HEADERS += radar_model.h radar_widgets.h radartab.h ../gui/gatestab.h ../gui/inspecttab.h

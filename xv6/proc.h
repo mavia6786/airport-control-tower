@@ -52,6 +52,8 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+  uint ctime;
+  uint etime;
   int priority;                // Scheduling level 0..MAXPRIO, higher runs first (setpriority)
 };
 

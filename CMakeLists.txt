@@ -13,7 +13,7 @@ add_executable(atc_gui
     app/radar_widgets.h
     app/radartab.h
     gui/gatestab.h
-    gui/weathertab.h)
+    gui/inspecttab.h)
 target_include_directories(atc_gui PRIVATE app gui)
 target_link_libraries(atc_gui Qt5::Widgets)
 

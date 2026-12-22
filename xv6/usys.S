@@ -34,3 +34,5 @@ SYSCALL(setpriority)
 
 // Member 2
 SYSCALL(getprocinfo)
+
+SYSCALL(getexittime)

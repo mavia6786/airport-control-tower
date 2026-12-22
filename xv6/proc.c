@@ -83,6 +83,8 @@ allocproc(void)
 found:
   p->state = EMBRYO;
   p->pid = nextpid++;
+  p->ctime = ticks;
+  p->etime = 0;
   p->priority = DEFAULTPRIO;
 
   release(&ptable.lock);
@@ -234,6 +236,7 @@ exit(void)
     }
   }
 
+  curproc->etime = ticks;
   curproc->state = ZOMBIE;
   sched();
   panic("zombie exit");
@@ -263,6 +266,8 @@ wait(void)
         p->parent = 0;
         p->name[0] = 0;
         p->killed = 0;
+        p->ctime = 0;
+        p->etime = 0;
         p->state = UNUSED;
         release(&ptable.lock);
         return pid;
@@ -517,4 +522,21 @@ getprocinfo(int pid)
 
   release(&ptable.lock);
   return -1;
+}
+
+int
+getexittime(int pid)
+{
+  struct proc *p;
+  int life = -1;
+
+  acquire(&ptable.lock);
+  for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
+    if(p->pid == pid && p->state == ZOMBIE){
+      life = p->etime - p->ctime;
+      break;
+    }
+  }
+  release(&ptable.lock);
+  return life;
 }
