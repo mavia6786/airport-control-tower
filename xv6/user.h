@@ -1,3 +1,4 @@
+
 struct stat;
 struct rtcdate;
 
@@ -25,6 +26,9 @@ int sleep(int);
 int uptime(void);
 int setpriority(int, int);
 
+// Member 2: process information syscall
+int getprocinfo(int);
+
 // ulib.c
 int stat(const char*, struct stat*);
 char* strcpy(char*, const char*);
@@ -38,3 +42,5 @@ void* memset(void*, int, uint);
 void* malloc(uint);
 void free(void*);
 int atoi(const char*);
+
+int getexittime(int);

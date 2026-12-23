@@ -109,6 +109,7 @@ int             fork(void);
 int             growproc(int);
 int             kill(int);
 int             setpriority(int, int);
+int             getprocinfo(int);  // Member 2: process information
 struct cpu*     mycpu(void);
 struct proc*    myproc();
 void            pinit(void);
@@ -185,7 +186,9 @@ pde_t*          copyuvm(pde_t*, uint);
 void            switchuvm(struct proc*);
 void            switchkvm(void);
 int             copyout(pde_t*, uint, void*, uint);
-void            clearpteu(pde_t *pgdir, char *uva);
+void            clearpteu(pde_t*, char*);
 
 // number of elements in fixed-size array
 #define NELEM(x) (sizeof(x)/sizeof((x)[0]))
+
+int getexittime(int);

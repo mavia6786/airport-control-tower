@@ -21,7 +21,7 @@
 
 #include "gatestab.h"
 #include "radartab.h"
-#include "weathertab.h"
+#include "inspecttab.h"
 
 static int sigPipe[2];
 
@@ -69,7 +69,7 @@ int main(int argc, char *argv[])
     auto *radar = new RadarTab;
     tabs.addTab(radar, "Radar Legs (M1)");
     tabs.addTab(new GatesTab, "Gates (M2)");
-    tabs.addTab(new WeatherTab, "Weather (M3)");
+    tabs.addTab(new InspectTab, "Inspect && Clear (M3)");
     tabs.resize(w, h);
     QObject::connect(&app, &QApplication::aboutToQuit, radar, [radar] { radar->shutdown(); });
     tabs.show();

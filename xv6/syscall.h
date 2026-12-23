@@ -1,3 +1,4 @@
+
 // System call numbers
 #define SYS_fork    1
 #define SYS_exit    2
@@ -21,3 +22,7 @@
 #define SYS_mkdir  20
 #define SYS_close  21
 #define SYS_setpriority 22
+
+// Member 2: get process information
+#define SYS_getprocinfo 23
+#define SYS_getexittime 24
